@@ -1,0 +1,170 @@
+import {
+  type CardId,
+  type Suit,
+  RANK_2,
+  RANK_LABELS,
+  SUIT_CLUBS,
+  SUIT_DIAMONDS,
+  SUIT_HEARTS,
+  SUIT_SPADES,
+  getRank,
+  getSuit,
+} from '@tienlen/shared';
+
+interface SuitSvgProps {
+  suit: Suit;
+  className?: string;
+}
+
+function SuitSvg({ suit, className = 'w-4 h-4' }: SuitSvgProps) {
+  switch (suit) {
+    case SUIT_SPADES:
+      return (
+        <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
+          <path d="M12 2C9 6.5 4 10.2 4 14.3c0 2.5 1.9 4.2 4.2 4.2 1.5 0 2.7-.7 3.3-1.8-.2 1.8-.9 3.4-2.2 4.3h5.4c-1.3-.9-2-2.5-2.2-4.3.6 1.1 1.8 1.8 3.3 1.8 2.3 0 4.2-1.7 4.2-4.2C20 10.2 15 6.5 12 2z" />
+        </svg>
+      );
+    case SUIT_CLUBS:
+      return (
+        <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
+          <path d="M12 3a3.6 3.6 0 0 0-3.6 3.6c0 1.2.6 2.2 1.5 2.9a3.7 3.7 0 0 0-5.9 3 3.7 3.7 0 0 0 3.7 3.7c1.4 0 2.6-.7 3.2-1.8-.2 2-.9 3.6-2.1 4.6h6.4c-1.2-1-1.9-2.6-2.1-4.6.6 1.1 1.8 1.8 3.2 1.8a3.7 3.7 0 0 0 3.7-3.7 3.7 3.7 0 0 0-5.9-3c.9-.7 1.5-1.7 1.5-2.9A3.6 3.6 0 0 0 12 3z" />
+        </svg>
+      );
+    case SUIT_DIAMONDS:
+      return (
+        <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
+          <path d="M12 2L4.2 12 12 22l7.8-10L12 2z" />
+        </svg>
+      );
+    case SUIT_HEARTS:
+      return (
+        <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
+          <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.9 0 3.63.98 4.5 2.48C12.87 3.98 14.6 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" />
+        </svg>
+      );
+  }
+}
+
+export type CardSize = 'xs' | 'sm' | 'md' | 'lg';
+
+interface PlayingCardProps {
+  card: CardId;
+  size?: CardSize;
+  selected?: boolean;
+  highlighted?: boolean;
+  interactive?: boolean;
+  className?: string;
+  onClick?: () => void;
+}
+
+const SIZE_STYLES: Record<
+  CardSize,
+  { box: string; rank: string; cornerSuit: string; centerSuit: string; pad: string }
+> = {
+  xs: {
+    box: 'w-9 h-13 rounded-md',
+    rank: 'text-[10px] leading-none',
+    cornerSuit: 'w-2.5 h-2.5',
+    centerSuit: 'w-4 h-4',
+    pad: 'p-1',
+  },
+  sm: {
+    box: 'w-12 h-17 sm:w-14 sm:h-20 rounded-lg',
+    rank: 'text-xs sm:text-sm leading-none',
+    cornerSuit: 'w-3 h-3',
+    centerSuit: 'w-6 h-6 sm:w-7 sm:h-7',
+    pad: 'p-1.5',
+  },
+  md: {
+    box: 'w-14 h-21 sm:w-16 sm:h-24 rounded-xl',
+    rank: 'text-sm sm:text-base leading-none',
+    cornerSuit: 'w-3.5 h-3.5',
+    centerSuit: 'w-7 h-7 sm:w-8 sm:h-8',
+    pad: 'p-1.5 sm:p-2',
+  },
+  lg: {
+    box: 'w-15 h-22 sm:w-[74px] sm:h-[108px] md:w-20 md:h-28 rounded-xl',
+    rank: 'text-sm sm:text-base md:text-lg leading-none',
+    cornerSuit: 'w-3.5 h-3.5 sm:w-4 sm:h-4',
+    centerSuit: 'w-7 h-7 sm:w-9 sm:h-9',
+    pad: 'p-1.5 sm:p-2',
+  },
+};
+
+export function PlayingCard({
+  card,
+  size = 'md',
+  selected = false,
+  highlighted = false,
+  interactive = false,
+  className = '',
+  onClick,
+}: PlayingCardProps) {
+  const rank = getRank(card);
+  const suit = getSuit(card);
+  const rankLabel = RANK_LABELS[rank];
+  const isRed = suit === SUIT_DIAMONDS || suit === SUIT_HEARTS;
+  const isHeo = rank === RANK_2;
+  const s = SIZE_STYLES[size];
+
+  const colorClass = isRed ? 'text-red-600' : 'text-slate-900';
+
+  const interactiveClass = interactive
+    ? 'cursor-pointer select-none transition-transform duration-150 ease-out hover:-translate-y-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300'
+    : 'select-none';
+
+  const stateClass = selected
+    ? '-translate-y-5 sm:-translate-y-6 border-amber-400 ring-2 ring-amber-300/80 shadow-[0_12px_22px_rgba(0,0,0,0.55)] z-20'
+    : highlighted
+      ? 'border-amber-400 ring-2 ring-amber-300/60 shadow-[0_6px_14px_rgba(0,0,0,0.45)]'
+      : 'border-slate-300/90 shadow-[0_6px_14px_rgba(0,0,0,0.4)]';
+
+  const Tag = interactive ? 'button' : 'div';
+
+  return (
+    <Tag
+      type={interactive ? 'button' : undefined}
+      onClick={onClick}
+      aria-pressed={interactive ? selected : undefined}
+      className={`relative shrink-0 bg-gradient-to-b from-white via-stone-50 to-stone-100 border-2 flex flex-col justify-between ${s.box} ${s.pad} ${colorClass} ${interactiveClass} ${stateClass} ${className}`}
+    >
+      {/* Top-left corner index */}
+      <div className="flex flex-col items-center self-start font-extrabold tracking-tighter">
+        <span className={s.rank}>{rankLabel}</span>
+        <SuitSvg suit={suit} className={`${s.cornerSuit} mt-0.5`} />
+      </div>
+
+      {/* Center crisp SVG suit pip */}
+      <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+        <SuitSvg
+          suit={suit}
+          className={`${s.centerSuit} ${isHeo ? 'drop-shadow-[0_1px_1px_rgba(0,0,0,0.18)]' : 'opacity-90'}`}
+        />
+      </div>
+
+      {/* Bottom-right inverted corner index (hidden on xs for cleanliness) */}
+      {size !== 'xs' && (
+        <div className="flex flex-col items-center self-end rotate-180 font-extrabold tracking-tighter opacity-85">
+          <span className={s.rank}>{rankLabel}</span>
+          <SuitSvg suit={suit} className={`${s.cornerSuit} mt-0.5`} />
+        </div>
+      )}
+
+      {/* Subtle gold dot marker for 2 (Heo) or required opening card */}
+      {highlighted && (
+        <span className="absolute -top-1.5 -right-1.5 w-3.5 h-3.5 rounded-full bg-amber-400 border border-emerald-950 shadow" />
+      )}
+    </Tag>
+  );
+}
+
+export function CardBack({ className = 'w-8 h-11' }: { className?: string }) {
+  return (
+    <div
+      className={`rounded-md bg-gradient-to-br from-emerald-700 via-emerald-800 to-emerald-950 border border-amber-300/70 shadow-md flex items-center justify-center p-0.5 ${className}`}
+      aria-hidden="true"
+    >
+      <div className="w-full h-full rounded-[4px] border border-amber-300/35 bg-[radial-gradient(circle_at_center,rgba(251,191,36,0.25)_1px,transparent_1px)] bg-[length:6px_6px]" />
+    </div>
+  );
+}

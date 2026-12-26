@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: tien-len-mien-nam-server
+    runtime: node
+    plan: free
+    buildCommand: npm install --include=dev && npm run build --workspace=shared && npm run build --workspace=server
+    startCommand: node server/dist/index.js
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: CLIENT_ORIGIN
+        sync: false

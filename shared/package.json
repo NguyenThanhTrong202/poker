@@ -1,0 +1,30 @@
+{
+  "name": "@tienlen/shared",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./index.ts",
+  "exports": {
+    ".": {
+      "development": "./index.ts",
+      "types": "./index.ts",
+      "default": "./dist/index.js"
+    },
+    "./types": {
+      "development": "./types.ts",
+      "types": "./types.ts",
+      "default": "./dist/types.js"
+    },
+    "./engine": {
+      "development": "./engine.ts",
+      "types": "./engine.ts",
+      "default": "./dist/engine.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  }
+}

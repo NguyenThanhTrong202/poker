@@ -1,0 +1,169 @@
+import { type GamePhase, type PublicPlayerView } from '@tienlen/shared';
+import { CardBack } from './PlayingCard';
+
+interface SeatBadgeProps {
+  player: PublicPlayerView;
+  phase: GamePhase;
+  isCurrentTurn: boolean;
+  isSpeaking: boolean;
+  isLocallyMuted: boolean;
+  chatBubbleText: string | null;
+  position: 'top' | 'left' | 'right';
+  onToggleMute: () => void;
+}
+
+export function SeatBadge({
+  player,
+  phase,
+  isCurrentTurn,
+  isSpeaking,
+  isLocallyMuted,
+  chatBubbleText,
+  position,
+  onToggleMute,
+}: SeatBadgeProps) {
+  const initial = player.name.trim().charAt(0).toUpperCase() || '?';
+  const layoutClass =
+    position === 'top' ? 'flex-row items-center gap-3' : 'flex-col items-center gap-1.5 text-center';
+
+  const bubblePositionClass =
+    position === 'top'
+      ? 'top-full left-1/2 -translate-x-1/2 mt-2'
+      : position === 'left'
+        ? 'left-full top-1/2 -translate-y-1/2 ml-2'
+        : 'right-full top-1/2 -translate-y-1/2 mr-2';
+
+  return (
+    <div
+      className={`relative rounded-2xl px-3 py-2 sm:px-3.5 sm:py-2.5 backdrop-blur-md transition-all duration-200 flex ${layoutClass} ${
+        isCurrentTurn
+          ? 'bg-emerald-900/95 border-2 border-amber-400 shadow-[0_0_20px_rgba(251,191,36,0.45)]'
+          : player.passed
+            ? 'bg-black/45 border border-emerald-800/60 opacity-65'
+            : 'bg-black/45 border border-emerald-500/35'
+      }`}
+    >
+      {/* 3-second floating chat bubble next to sender's avatar */}
+      {chatBubbleText && (
+        <div
+          className={`absolute ${bubblePositionClass} z-30 max-w-[170px] sm:max-w-[210px] px-3 py-1.5 rounded-2xl bg-white text-slate-900 text-xs font-semibold shadow-xl border border-amber-300/80 break-words pointer-events-none`}
+        >
+          {chatBubbleText}
+        </div>
+      )}
+
+      {/* Avatar with green speaking ring + per-peer local mute button */}
+      <div className="relative shrink-0">
+        {isSpeaking && (
+          <span
+            aria-hidden="true"
+            className="absolute -inset-1 rounded-full bg-emerald-400/35 animate-ping pointer-events-none"
+          />
+        )}
+        <div
+          className={`relative w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center font-bold text-sm sm:text-base transition-all duration-150 ${
+            isSpeaking
+              ? 'ring-[3px] ring-emerald-400 shadow-[0_0_16px_rgba(52,211,153,0.95)]'
+              : ''
+          } ${
+            isCurrentTurn
+              ? 'bg-amber-400 text-emerald-950'
+              : 'bg-emerald-800 text-amber-200 border border-emerald-500/50'
+          }`}
+        >
+          {initial}
+        </div>
+
+        {/* Connection status dot */}
+        <span
+          title={player.connected ? 'Đang kết nối' : 'Mất kết nối'}
+          className={`absolute -bottom-0.5 -left-0.5 w-3 h-3 rounded-full border-2 border-emerald-950 ${
+            player.connected ? 'bg-emerald-400' : 'bg-rose-500'
+          }`}
+        />
+
+        {/* Local Mute Speaker Toggle Button */}
+        <button
+          type="button"
+          onClick={onToggleMute}
+          title={isLocallyMuted ? `Bật tiếng ${player.name}` : `Tắt tiếng riêng ${player.name}`}
+          aria-label={isLocallyMuted ? `Bật tiếng ${player.name}` : `Tắt tiếng ${player.name}`}
+          className={`absolute -top-1.5 -right-2 w-6 h-6 rounded-full flex items-center justify-center border shadow transition cursor-pointer ${
+            isLocallyMuted
+              ? 'bg-rose-600 hover:bg-rose-500 text-white border-rose-300'
+              : player.micOn
+                ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-300'
+                : 'bg-slate-900/90 hover:bg-slate-800 text-emerald-200 border-emerald-500/40'
+          }`}
+        >
+          {isLocallyMuted ? (
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" className="w-3.5 h-3.5" aria-hidden="true">
+              <path d="M11 5L6 9H2v6h4l5 4V5z" />
+              <line x1="23" y1="9" x2="17" y2="15" />
+              <line x1="17" y1="9" x2="23" y2="15" />
+            </svg>
+          ) : (
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" className="w-3.5 h-3.5" aria-hidden="true">
+              <path d="M11 5L6 9H2v6h4l5 4V5z" />
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+              <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+            </svg>
+          )}
+        </button>
+      </div>
+
+      {/* Name & Status */}
+      <div className="min-w-0">
+        <div className="flex items-center justify-center gap-1.5">
+          <span className="font-semibold text-xs sm:text-sm text-white truncate max-w-[96px] sm:max-w-[120px]">
+            {player.name}
+          </span>
+          {player.isHost && (
+            <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-300 border border-amber-400/40 font-semibold shrink-0">
+              Chủ
+            </span>
+          )}
+        </div>
+
+        <div className="mt-1 flex items-center justify-center gap-1.5 flex-wrap">
+          {phase === 'WAITING' && (
+            <span
+              className={`text-[10px] sm:text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+                player.ready
+                  ? 'bg-emerald-500/25 text-emerald-300 border border-emerald-400/40'
+                  : 'bg-slate-700/60 text-slate-300 border border-slate-500/40'
+              }`}
+            >
+              {player.isHost ? 'Chủ phòng' : player.ready ? 'Sẵn sàng' : 'Chưa sẵn sàng'}
+            </span>
+          )}
+
+          {phase !== 'WAITING' && player.finishedRank !== null && (
+            <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-400 text-emerald-950">
+              {player.rankLabel}
+            </span>
+          )}
+
+          {phase === 'PLAYING' && player.finishedRank === null && (
+            <div className="inline-flex items-center gap-1.5">
+              <CardBack className="w-4 h-6 rounded-[3px]" />
+              <span className="text-xs font-bold text-amber-200">{player.cardCount} lá</span>
+            </div>
+          )}
+
+          {phase === 'PLAYING' && player.passed && player.finishedRank === null && (
+            <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-rose-950/90 text-rose-200 border border-rose-500/40">
+              Bỏ lượt
+            </span>
+          )}
+
+          {!player.connected && (
+            <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-rose-900/80 text-rose-200">
+              Mất kết nối
+            </span>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
