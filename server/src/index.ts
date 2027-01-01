@@ -54,6 +54,8 @@ app.use(express.json());
 
 const httpServer = http.createServer(app);
 const io = new Server<ClientToServerEvents, ServerToClientEvents>(httpServer, {
+  pingInterval: 15_000,
+  pingTimeout: 45_000,
   cors: {
     origin: corsOriginValidator,
     methods: ['GET', 'POST'],

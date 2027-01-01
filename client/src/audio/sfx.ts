@@ -1,10 +1,18 @@
 /**
  * Lightweight procedural SFX engine using Web Audio API (zero external MP3 assets).
- * Sounds: deal cards, play cards, pass turn, dramatic chop (chặt heo),
- * steal round (cướp vòng), victory fanfare, and 5-second countdown tick.
+ * Uses strictly a single reused AudioContext singleton and disconnects every node on end
+ * so long mobile sessions never leak audio-graph memory in Safari/Chrome.
  */
 
 const SFX_STORAGE_KEY = 'tlmn_sfx_enabled';
+
+function safeDisconnect(node: AudioNode): void {
+  try {
+    node.disconnect();
+  } catch {
+    // Node may already be disconnected
+  }
+}
 
 class SoundEffectsEngine {
   private ctx: AudioContext | null = null;
@@ -32,7 +40,7 @@ class SoundEffectsEngine {
     }
   }
 
-  /** Lazily initializes and resumes AudioContext (safe under browser autoplay policy). */
+  /** Lazily initializes and resumes the single AudioContext singleton. */
   unlock(): void {
     const ctx = this.getContext();
     if (ctx && ctx.state === 'suspended') {
@@ -60,7 +68,7 @@ class SoundEffectsEngine {
     if (this.noiseBuffer && this.noiseBuffer.sampleRate === ctx.sampleRate) {
       return this.noiseBuffer;
     }
-    const length = Math.floor(ctx.sampleRate * 0.4);
+    const length = Math.floor(ctx.sampleRate * 0.25);
     const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
     const data = buffer.getChannelData(0);
     for (let i = 0; i < length; i++) {
@@ -103,6 +111,13 @@ class SoundEffectsEngine {
     filter.connect(gain);
     gain.connect(ctx.destination);
 
+    src.onended = () => {
+      src.onended = null;
+      safeDisconnect(src);
+      safeDisconnect(filter);
+      safeDisconnect(gain);
+    };
+
     src.start(startTime);
     src.stop(startTime + duration + 0.01);
   }
@@ -133,6 +148,12 @@ class SoundEffectsEngine {
 
     osc.connect(gain);
     gain.connect(ctx.destination);
+
+    osc.onended = () => {
+      osc.onended = null;
+      safeDisconnect(osc);
+      safeDisconnect(gain);
+    };
 
     osc.start(startTime);
     osc.stop(startTime + duration + 0.015);
@@ -186,13 +207,15 @@ class SoundEffectsEngine {
     // Dramatic card slash noise
     this.scheduleNoiseBurst(ctx, now, 0.17, 3600, 750, 0.28, 1.3, 'bandpass');
 
-    // Dramatic filtered power chord (A3 + E4 + A4)
+    // Dramatic filtered power chord (A3 + E4 + A4) with guaranteed node disconnect
     const chord = [220, 329.63, 440];
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
     filter.frequency.setValueAtTime(2200, now);
     filter.frequency.exponentialRampToValueAtTime(520, now + 0.45);
     filter.connect(ctx.destination);
+
+    let remainingOscs = chord.length;
 
     for (const freq of chord) {
       const osc = ctx.createOscillator();
@@ -206,6 +229,17 @@ class SoundEffectsEngine {
 
       osc.connect(gain);
       gain.connect(filter);
+
+      osc.onended = () => {
+        osc.onended = null;
+        safeDisconnect(osc);
+        safeDisconnect(gain);
+        remainingOscs -= 1;
+        if (remainingOscs <= 0) {
+          safeDisconnect(filter);
+        }
+      };
+
       osc.start(now + 0.02);
       osc.stop(now + 0.48);
     }

@@ -45,7 +45,7 @@ function SuitSvg({ suit, className = 'w-4 h-4' }: SuitSvgProps) {
   }
 }
 
-export type CardSize = 'xs' | 'sm' | 'md' | 'lg';
+export type CardSize = 'xs' | 'mobile' | 'sm' | 'md' | 'lg';
 
 interface PlayingCardProps {
   card: CardId;
@@ -59,7 +59,15 @@ interface PlayingCardProps {
 
 const SIZE_STYLES: Record<
   CardSize,
-  { box: string; rank: string; cornerSuit: string; centerSuit: string; pad: string }
+  {
+    box: string;
+    rank: string;
+    cornerSuit: string;
+    centerSuit: string;
+    pad: string;
+    selectedLift: string;
+    hideBottomCorner?: boolean;
+  }
 > = {
   xs: {
     box: 'w-9 h-13 rounded-md',
@@ -67,13 +75,25 @@ const SIZE_STYLES: Record<
     cornerSuit: 'w-2.5 h-2.5',
     centerSuit: 'w-4 h-4',
     pad: 'p-1',
+    selectedLift: '-translate-y-2.5',
+    hideBottomCorner: true,
+  },
+  mobile: {
+    box: 'w-[52px] h-[74px] min-w-0 rounded-lg',
+    rank: 'text-[13px] leading-none',
+    cornerSuit: 'w-3 h-3',
+    centerSuit: 'w-5 h-5 translate-y-1.5',
+    pad: 'p-1',
+    selectedLift: '-translate-y-3.5',
+    hideBottomCorner: true,
   },
   sm: {
-    box: 'w-12 h-17 sm:w-14 sm:h-20 rounded-lg',
+    box: 'w-11 h-16 sm:w-14 sm:h-20 rounded-lg',
     rank: 'text-xs sm:text-sm leading-none',
-    cornerSuit: 'w-3 h-3',
-    centerSuit: 'w-6 h-6 sm:w-7 sm:h-7',
-    pad: 'p-1.5',
+    cornerSuit: 'w-2.5 h-2.5 sm:w-3 sm:h-3',
+    centerSuit: 'w-5 h-5 sm:w-7 sm:h-7',
+    pad: 'p-1 sm:p-1.5',
+    selectedLift: '-translate-y-3 sm:-translate-y-4',
   },
   md: {
     box: 'w-14 h-21 sm:w-16 sm:h-24 rounded-xl',
@@ -81,6 +101,7 @@ const SIZE_STYLES: Record<
     cornerSuit: 'w-3.5 h-3.5',
     centerSuit: 'w-7 h-7 sm:w-8 sm:h-8',
     pad: 'p-1.5 sm:p-2',
+    selectedLift: '-translate-y-4 sm:-translate-y-5',
   },
   lg: {
     box: 'w-15 h-22 sm:w-[74px] sm:h-[108px] md:w-20 md:h-28 rounded-xl',
@@ -88,6 +109,7 @@ const SIZE_STYLES: Record<
     cornerSuit: 'w-3.5 h-3.5 sm:w-4 sm:h-4',
     centerSuit: 'w-7 h-7 sm:w-9 sm:h-9',
     pad: 'p-1.5 sm:p-2',
+    selectedLift: '-translate-y-5 sm:-translate-y-6',
   },
 };
 
@@ -110,11 +132,11 @@ export function PlayingCard({
   const colorClass = isRed ? 'text-red-600' : 'text-slate-900';
 
   const interactiveClass = interactive
-    ? 'cursor-pointer select-none transition-transform duration-150 ease-out hover:-translate-y-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300'
+    ? 'cursor-pointer select-none touch-manipulation transition-transform duration-150 ease-out sm:hover:-translate-y-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300'
     : 'select-none';
 
   const stateClass = selected
-    ? '-translate-y-5 sm:-translate-y-6 border-amber-400 ring-2 ring-amber-300/80 shadow-[0_12px_22px_rgba(0,0,0,0.55)] z-20'
+    ? `${s.selectedLift} border-amber-400 ring-2 ring-amber-300/90 shadow-[0_12px_22px_rgba(0,0,0,0.6)] z-20`
     : highlighted
       ? 'border-amber-400 ring-2 ring-amber-300/60 shadow-[0_6px_14px_rgba(0,0,0,0.45)]'
       : 'border-slate-300/90 shadow-[0_6px_14px_rgba(0,0,0,0.4)]';
@@ -128,7 +150,7 @@ export function PlayingCard({
       aria-pressed={interactive ? selected : undefined}
       className={`relative shrink-0 bg-gradient-to-b from-white via-stone-50 to-stone-100 border-2 flex flex-col justify-between ${s.box} ${s.pad} ${colorClass} ${interactiveClass} ${stateClass} ${className}`}
     >
-      {/* Top-left corner index */}
+      {/* Top-left corner index — always crisp and unobstructed */}
       <div className="flex flex-col items-center self-start font-extrabold tracking-tighter">
         <span className={s.rank}>{rankLabel}</span>
         <SuitSvg suit={suit} className={`${s.cornerSuit} mt-0.5`} />
@@ -142,17 +164,17 @@ export function PlayingCard({
         />
       </div>
 
-      {/* Bottom-right inverted corner index (hidden on xs for cleanliness) */}
-      {size !== 'xs' && (
+      {/* Bottom-right inverted corner index (hidden on xs & mobile for uncluttered stacked rows) */}
+      {!s.hideBottomCorner && (
         <div className="flex flex-col items-center self-end rotate-180 font-extrabold tracking-tighter opacity-85">
           <span className={s.rank}>{rankLabel}</span>
           <SuitSvg suit={suit} className={`${s.cornerSuit} mt-0.5`} />
         </div>
       )}
 
-      {/* Subtle gold dot marker for 2 (Heo) or required opening card */}
+      {/* Subtle gold dot marker for required opening card */}
       {highlighted && (
-        <span className="absolute -top-1.5 -right-1.5 w-3.5 h-3.5 rounded-full bg-amber-400 border border-emerald-950 shadow" />
+        <span className="absolute -top-1.5 -right-1.5 w-3 h-3 sm:w-3.5 sm:h-3.5 rounded-full bg-amber-400 border border-emerald-950 shadow" />
       )}
     </Tag>
   );

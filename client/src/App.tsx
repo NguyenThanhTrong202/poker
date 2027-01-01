@@ -20,6 +20,8 @@ import { useVoiceChat } from './voice/useVoiceChat';
 
 const CHAT_BUBBLE_DURATION_MS = 3000;
 const MAX_CHAT_HISTORY = 80;
+const HEALTH_KEEPALIVE_MS = 4 * 60_000;
+const SERVER_URL = (import.meta.env.VITE_SERVER_URL ?? '').trim().replace(/\/+$/, '');
 
 export default function App() {
   const [socketInstance, setSocketInstance] = useState<Socket<
@@ -46,6 +48,7 @@ export default function App() {
   const myPlayerIdRef = useRef<string | null>(null);
   myPlayerIdRef.current = roomState?.myPlayerId ?? null;
 
+  const rejoiningRef = useRef(false);
   const errorTimerRef = useRef<number | null>(null);
   const chatErrorTimerRef = useRef<number | null>(null);
   const bubbleTimersRef = useRef<Map<string, number>>(new Map());
@@ -106,22 +109,30 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const serverUrl = (import.meta.env.VITE_SERVER_URL ?? '').trim() || undefined;
-    const socket: Socket<ServerToClientEvents, ClientToServerEvents> = io(serverUrl, {
-      autoConnect: true,
-      reconnection: true,
-      transports: ['websocket', 'polling'],
-    });
+    const socket: Socket<ServerToClientEvents, ClientToServerEvents> = io(
+      SERVER_URL || undefined,
+      {
+        autoConnect: true,
+        reconnection: true,
+        reconnectionAttempts: Infinity,
+        reconnectionDelay: 1000,
+        reconnectionDelayMax: 5000,
+        transports: ['websocket', 'polling'],
+      },
+    );
     socketRef.current = socket;
     setSocketInstance(socket);
 
     const attemptReconnectIfStored = () => {
       const stored = loadStoredSession();
-      if (!stored) return;
+      if (!stored || !socket.connected || rejoiningRef.current) return;
+
+      rejoiningRef.current = true;
       socket.emit(
         'room:reconnect',
         { roomCode: stored.roomCode, playerToken: stored.playerToken },
         (res) => {
+          rejoiningRef.current = false;
           if (!res.ok) {
             clearStoredSession();
             setRoomState(null);
@@ -132,13 +143,36 @@ export default function App() {
       );
     };
 
+    const resumeConnectionIfNeeded = () => {
+      const stored = loadStoredSession();
+      if (!stored) return;
+      if (!socket.connected) {
+        socket.connect();
+      } else {
+        attemptReconnectIfStored();
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        resumeConnectionIfNeeded();
+      }
+    };
+
+    const handleOnline = () => {
+      resumeConnectionIfNeeded();
+    };
+
     socket.on('connect', () => {
       setConnected(true);
+      rejoiningRef.current = false;
       attemptReconnectIfStored();
     });
 
     socket.on('disconnect', () => {
       setConnected(false);
+      rejoiningRef.current = false;
+      // Keep roomState & localStorage intact so auto-rejoin puts player right back into their seat
     });
 
     socket.on('room:state', (nextState) => {
@@ -161,7 +195,12 @@ export default function App() {
       }
     });
 
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('online', handleOnline);
+
     return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('online', handleOnline);
       if (errorTimerRef.current) {
         window.clearTimeout(errorTimerRef.current);
       }
@@ -178,6 +217,62 @@ export default function App() {
     };
   }, [clearAllChatState, showChatBubbleForSender]);
 
+  const activeRoomCode = roomState?.roomCode ?? null;
+
+  // Keep Render / proxy connection alive with a lightweight /health ping every 4 minutes while in a room
+  useEffect(() => {
+    if (!activeRoomCode) return;
+    const healthUrl = SERVER_URL ? `${SERVER_URL}/health` : '/health';
+
+    const pingHealth = () => {
+      fetch(healthUrl, { method: 'GET', cache: 'no-store' }).catch(() => {});
+    };
+
+    const intervalId = window.setInterval(pingHealth, HEALTH_KEEPALIVE_MS);
+    return () => {
+      window.clearInterval(intervalId);
+    };
+  }, [activeRoomCode]);
+
+  // Prevent mobile screen auto-sleep using Screen Wake Lock API (re-requested when returning to tab)
+  useEffect(() => {
+    if (!activeRoomCode) return;
+
+    let released = false;
+    let wakeLockSentinel: WakeLockSentinel | null = null;
+
+    const requestWakeLock = async () => {
+      if (released || document.visibilityState !== 'visible') return;
+      if (typeof navigator === 'undefined' || !navigator.wakeLock?.request) return;
+      try {
+        wakeLockSentinel = await navigator.wakeLock.request('screen');
+        wakeLockSentinel.addEventListener('release', () => {
+          wakeLockSentinel = null;
+        });
+      } catch {
+        // Gracefully ignore when unsupported, low-battery mode, or user denies wake lock
+      }
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible' && !wakeLockSentinel) {
+        void requestWakeLock();
+      }
+    };
+
+    void requestWakeLock();
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      released = true;
+      document.removeEventListener('visibilitychange', handleVisibility);
+      if (wakeLockSentinel) {
+        wakeLockSentinel.release().catch(() => {});
+        wakeLockSentinel = null;
+      }
+    };
+  }, [activeRoomCode]);
+
   const connectedPeerIds = useMemo(() => {
     if (!roomState) return [];
     return roomState.players
@@ -187,7 +282,7 @@ export default function App() {
 
   const voice = useVoiceChat({
     socket: socketInstance,
-    roomCode: roomState?.roomCode ?? null,
+    roomCode: activeRoomCode,
     myPlayerId: roomState?.myPlayerId ?? null,
     connectedPeerIds,
   });

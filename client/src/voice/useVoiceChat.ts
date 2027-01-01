@@ -200,6 +200,7 @@ export function useVoiceChat({
     if (!roomCode) return;
 
     const timer = window.setInterval(() => {
+      if (document.visibilityState === 'hidden') return;
       if (analysersRef.current.size === 0) return;
       const now = Date.now();
       const nextSpeaking = new Set<string>();
@@ -265,7 +266,9 @@ export function useVoiceChat({
 
       try {
         entry.audioEl.pause();
+        entry.audioEl.removeAttribute('src');
         entry.audioEl.srcObject = null;
+        entry.audioEl.load();
       } catch {
         // Ignore media element errors
       }
@@ -276,10 +279,14 @@ export function useVoiceChat({
     [detachAnalyser],
   );
 
-  const cleanupAll = useCallback(() => {
+  const closeAllPeers = useCallback(() => {
     for (const peerId of Array.from(peersRef.current.keys())) {
       closePeer(peerId);
     }
+  }, [closePeer]);
+
+  const cleanupAll = useCallback(() => {
+    closeAllPeers();
 
     if (myPlayerIdRef.current) {
       detachAnalyser(myPlayerIdRef.current);
@@ -399,6 +406,8 @@ export function useVoiceChat({
       pc.onconnectionstatechange = () => {
         if (pc.connectionState === 'failed') {
           pc.restartIce?.();
+        } else if (pc.connectionState === 'closed') {
+          closePeer(peerId);
         }
       };
 
@@ -641,18 +650,41 @@ export function useVoiceChat({
       closePeer(playerId);
     };
 
+    // Dispose stale RTCPeerConnections on socket drop so reconnect never leaks old peer objects
+    const handleSocketDisconnect = () => {
+      closeAllPeers();
+      micToggleOnRef.current = false;
+      pttActiveRef.current = false;
+      pttKeyHeldRef.current = false;
+      if (localTrackRef.current) {
+        localTrackRef.current.enabled = false;
+      }
+      setMicToggleOn(false);
+      setPttActive(false);
+    };
+
     socket.on('rtc:offer', handleOffer);
     socket.on('rtc:answer', handleAnswer);
     socket.on('rtc:ice-candidate', handleIceCandidate);
     socket.on('rtc:peer-left', handlePeerLeft);
+    socket.on('disconnect', handleSocketDisconnect);
 
     return () => {
       socket.off('rtc:offer', handleOffer);
       socket.off('rtc:answer', handleAnswer);
       socket.off('rtc:ice-candidate', handleIceCandidate);
       socket.off('rtc:peer-left', handlePeerLeft);
+      socket.off('disconnect', handleSocketDisconnect);
     };
-  }, [attachRemoteStreamToEntry, closePeer, getOrCreatePeer, myPlayerId, roomCode, socket]);
+  }, [
+    attachRemoteStreamToEntry,
+    closeAllPeers,
+    closePeer,
+    getOrCreatePeer,
+    myPlayerId,
+    roomCode,
+    socket,
+  ]);
 
   // --- Sync active mesh peers with connected players in the room ---
 

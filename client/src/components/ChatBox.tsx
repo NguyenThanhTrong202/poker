@@ -56,11 +56,12 @@ export function ChatBox({
 
   if (!isOpen) {
     return (
-      <div className="fixed bottom-3 right-3 z-40">
+      <div className="fixed bottom-[calc(env(safe-area-inset-bottom)+0.5rem)] sm:bottom-3 right-2 sm:right-3 z-40">
         <button
           type="button"
           onClick={onToggleOpen}
-          className="relative inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-emerald-950/95 hover:bg-emerald-900 text-amber-200 border border-amber-300/45 shadow-xl shadow-black/45 text-xs sm:text-sm font-bold transition cursor-pointer"
+          aria-label="Mở khung chat"
+          className="relative inline-flex items-center gap-1.5 sm:gap-2 px-2.5 py-2 sm:px-4 sm:py-2.5 rounded-full bg-emerald-950/95 hover:bg-emerald-900 text-amber-200 border border-amber-300/45 shadow-xl shadow-black/45 text-xs sm:text-sm font-bold transition cursor-pointer"
         >
           <svg
             viewBox="0 0 24 24"
@@ -74,7 +75,7 @@ export function ChatBox({
           >
             <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
           </svg>
-          <span>Chat</span>
+          <span className="hidden sm:inline">Chat</span>
 
           {unreadCount > 0 && (
             <span className="absolute -top-1.5 -right-1.5 min-w-5 h-5 px-1.5 rounded-full bg-rose-500 text-white text-[11px] font-extrabold flex items-center justify-center shadow-md border border-emerald-950">
@@ -89,7 +90,7 @@ export function ChatBox({
   return (
     <aside
       aria-label="Khung chat phòng chơi"
-      className="fixed bottom-3 right-3 z-40 w-[calc(100vw-1.5rem)] max-w-[330px] rounded-2xl bg-emerald-950/95 backdrop-blur-md border border-amber-300/35 shadow-2xl shadow-black/60 flex flex-col overflow-hidden select-text"
+      className="fixed bottom-[calc(env(safe-area-inset-bottom)+0.5rem)] sm:bottom-3 right-2 sm:right-3 z-40 w-[calc(100vw-1rem)] max-w-[330px] rounded-2xl bg-emerald-950/95 backdrop-blur-md border border-amber-300/35 shadow-2xl shadow-black/60 flex flex-col overflow-hidden select-text"
     >
       {/* Header */}
       <div className="px-3.5 py-2.5 bg-black/35 border-b border-emerald-700/50 flex items-center justify-between gap-2">

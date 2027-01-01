@@ -35,6 +35,8 @@ import {
 } from '@tienlen/shared';
 
 const THREE_OF_SPADES = makeCard(RANK_3, SUIT_SPADES); // 0
+/** Keep disconnected player's seat, hand, and playerToken for at least 5 minutes */
+const DEFAULT_DISCONNECT_GRACE_MS = 5 * 60_000;
 
 export interface ServerPlayer {
   id: string;
@@ -46,6 +48,7 @@ export interface ServerPlayer {
   passed: boolean;
   ready: boolean;
   connected: boolean;
+  leftIntentionally: boolean;
   micOn: boolean;
   lastChatAt: number;
   finishedRank: number | null;
@@ -104,7 +107,7 @@ export class GameRoom {
     this.onChatMessage = options.onChatMessage;
     this.onPeerLeft = options.onPeerLeft;
     this.turnDurationMs = options.turnDurationMs ?? TURN_DURATION_MS;
-    this.disconnectGraceMs = options.disconnectGraceMs ?? 60_000;
+    this.disconnectGraceMs = options.disconnectGraceMs ?? DEFAULT_DISCONNECT_GRACE_MS;
     this.rng = options.rng ?? Math.random;
   }
 
@@ -168,6 +171,7 @@ export class GameRoom {
       passed: false,
       ready: isFirst, // Host is automatically ready
       connected: true,
+      leftIntentionally: false,
       micOn: false,
       lastChatAt: 0,
       finishedRank: null,
@@ -205,6 +209,7 @@ export class GameRoom {
 
     player.socketId = newSocketId;
     player.connected = true;
+    player.leftIntentionally = false;
     player.micOn = false;
     this.lastAction = `${player.name} đã kết nối lại.`;
     this.emitState();
@@ -226,17 +231,17 @@ export class GameRoom {
     player.micOn = false;
     this.onPeerLeft?.(this, player.id);
 
-    if (this.phase === 'WAITING') {
-      // Grace period so F5 refresh in waiting room never kicks the player
-      if (player.disconnectTimer) {
-        clearTimeout(player.disconnectTimer);
-      }
-      player.disconnectTimer = setTimeout(() => {
-        if (!player.connected && this.phase === 'WAITING') {
-          this.removePlayerImmediate(player.id);
-        }
-      }, this.disconnectGraceMs);
+    // Keep seat, hand, and playerToken for at least disconnectGraceMs (5 minutes by default).
+    // During PLAYING, seat stays reserved for the active round (turn timer auto-passes on timeout).
+    if (player.disconnectTimer) {
+      clearTimeout(player.disconnectTimer);
     }
+    player.disconnectTimer = setTimeout(() => {
+      player.disconnectTimer = null;
+      if (!player.connected && this.phase !== 'PLAYING') {
+        this.removePlayerImmediate(player.id);
+      }
+    }, this.disconnectGraceMs);
 
     this.checkAllDisconnected();
     this.emitState();
@@ -251,6 +256,7 @@ export class GameRoom {
     if (this.phase === 'PLAYING') {
       // Keep seat during active game so timer continues smoothly without breaking turn order
       player.connected = false;
+      player.leftIntentionally = true;
       player.socketId = null;
       player.micOn = false;
       this.onPeerLeft?.(this, player.id);
@@ -375,10 +381,10 @@ export class GameRoom {
       return { ok: false, error: 'Chỉ chủ phòng mới có thể bắt đầu ván mới.' };
     }
 
-    // Remove players who permanently left during the previous game
+    // Remove players who explicitly left or whose 5-min disconnect grace already expired
     for (let i = this.players.length - 1; i >= 0; i--) {
       const p = this.players[i]!;
-      if (!p.connected) {
+      if (p.leftIntentionally || (!p.connected && p.disconnectTimer === null)) {
         if (p.disconnectTimer) clearTimeout(p.disconnectTimer);
         this.players.splice(i, 1);
       }
@@ -952,12 +958,13 @@ export class GameRoom {
     const anyConnected = this.players.some((p) => p.connected);
     if (!anyConnected) {
       this.clearEmptyRoomTimer();
+      // Keep empty room alive for at least disconnectGraceMs (5 min) so mobile users can reconnect
       this.emptyRoomTimer = setTimeout(() => {
         if (!this.players.some((p) => p.connected)) {
           this.destroy();
           this.onRoomEmpty(this.roomCode);
         }
-      }, this.disconnectGraceMs * 2);
+      }, Math.max(this.disconnectGraceMs, DEFAULT_DISCONNECT_GRACE_MS));
     }
   }
 

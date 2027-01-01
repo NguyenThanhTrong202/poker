@@ -432,4 +432,37 @@ describe('Server RoomManager & GameRoom', () => {
     }
     room.destroy();
   });
+
+  it('keeps disconnected seat, hand, and playerToken for at least 5 minutes while auto-passing timeouts', () => {
+    vi.useFakeTimers();
+    const manager = new RoomManager({
+      onRoomStateChange: () => {},
+      turnDurationMs: 25_000,
+      rng: createSeededRng(321),
+    });
+
+    const p1 = manager.createRoom('An', 'sock-1').data!;
+    const p2 = manager.joinRoom(p1.roomCode, 'Bình', 'sock-2').data!;
+    const room = manager.getRoom(p1.roomCode)!;
+    room.toggleReady(p2.playerId);
+    room.startGame(p1.playerId);
+
+    const seatBefore = room.findPlayerById(p2.playerId)!.seatIndex;
+
+    // Simulate mobile disconnect mid-game
+    manager.handleDisconnect('sock-2');
+    expect(room.findPlayerById(p2.playerId)!.connected).toBe(false);
+
+    // Wait 4 minutes and 30 seconds (less than 5 minutes); room & seat must still exist
+    vi.advanceTimersByTime(4 * 60_000 + 30_000);
+    expect(manager.getRoom(p1.roomCode)).toBeDefined();
+    expect(room.findPlayerById(p2.playerId)).toBeDefined();
+
+    // Reconnect after 4m30s with saved playerToken -> restored into exact same seat
+    const recon = manager.reconnectRoom(p1.roomCode, p2.playerToken, 'sock-2-mobile');
+    expect(recon.ok).toBe(true);
+    expect(room.findPlayerById(p2.playerId)!.connected).toBe(true);
+    expect(room.findPlayerById(p2.playerId)!.seatIndex).toBe(seatBefore);
+    room.destroy();
+  });
 });

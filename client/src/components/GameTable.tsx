@@ -378,7 +378,7 @@ export function GameTable({
         ? 'bg-amber-400'
         : 'bg-emerald-400';
 
-  // Responsive card overlap so 13 cards always fit comfortably on both PC and mobile
+  // Responsive card overlap for PC single-row layout (sm: / md:+ unchanged)
   const handOverlapClass =
     displayedHand.length >= 11
       ? '-ml-7 sm:-ml-7 md:-ml-6'
@@ -386,22 +386,37 @@ export function GameTable({
         ? '-ml-6 sm:-ml-5'
         : '-ml-3 sm:-ml-2';
 
+  // Mobile (<640px) stacked 2-row hand when > 7 cards; single centered row when <= 7 cards
+  const mobileHandRows = useMemo(() => {
+    if (displayedHand.length <= 7) {
+      return [displayedHand];
+    }
+    const topCount = Math.ceil(displayedHand.length / 2); // 13->7+6, 12->6+6, 11->6+5, 8->4+4
+    return [displayedHand.slice(0, topCount), displayedHand.slice(topCount)];
+  }, [displayedHand]);
+
+  const getMobileRowOverlap = (count: number): string => {
+    if (count >= 7) return '-ml-2.5'; // 52 + 6*42 = 304px (fits >=320px screens, 42px left corner exposed)
+    if (count === 6) return '-ml-1.5'; // 52 + 5*46 = 282px
+    return '-ml-0.5';
+  };
+
   const myInitial = myPlayer?.name.trim().charAt(0).toUpperCase() || '?';
 
   return (
-    <div className="h-dvh w-full casino-felt flex flex-col overflow-hidden select-none">
+    <div className="h-[100dvh] w-full casino-felt flex flex-col overflow-hidden pb-[env(safe-area-inset-bottom)] select-none">
       {/* Top Header Bar */}
-      <header className="shrink-0 px-3 sm:px-5 py-2 flex items-center justify-between gap-2 bg-black/30 border-b border-emerald-500/20">
-        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-          <div className="inline-flex items-center gap-2 px-2.5 sm:px-3 py-1 rounded-lg bg-emerald-950/90 border border-amber-300/35">
+      <header className="shrink-0 px-2 sm:px-5 py-1.5 sm:py-2 flex items-center justify-between gap-1.5 sm:gap-2 bg-black/30 border-b border-emerald-500/20">
+        <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
+          <div className="inline-flex items-center gap-1.5 sm:gap-2 px-2 sm:px-3 py-1 rounded-lg bg-emerald-950/90 border border-amber-300/35">
             <span className="text-[11px] text-emerald-200/70 hidden sm:inline">Phòng</span>
-            <span className="font-mono font-extrabold text-sm sm:text-base tracking-widest text-amber-300">
+            <span className="font-mono font-extrabold text-xs sm:text-base tracking-widest text-amber-300">
               {state.roomCode}
             </span>
             <button
               type="button"
               onClick={handleCopyCode}
-              className="text-[11px] px-2 py-0.5 rounded bg-amber-400/20 hover:bg-amber-400/30 text-amber-200 transition cursor-pointer"
+              className="text-[10px] sm:text-[11px] px-1.5 sm:px-2 py-0.5 rounded bg-amber-400/20 hover:bg-amber-400/30 text-amber-200 transition cursor-pointer"
             >
               {copied ? 'Đã chép' : 'Chép'}
             </button>
@@ -422,26 +437,26 @@ export function GameTable({
         </div>
 
         {/* SFX Toggle + Voice Controls (Toggle Mic + Push-to-Talk Space hint) + Leave */}
-        <div className="flex items-center gap-1.5 sm:gap-2">
+        <div className="flex items-center gap-1 sm:gap-2">
           <button
             type="button"
             onClick={handleToggleSfx}
             title={sfxEnabled ? 'Tắt âm thanh hiệu ứng (SFX)' : 'Bật âm thanh hiệu ứng (SFX)'}
             aria-label={sfxEnabled ? 'Tắt SFX' : 'Bật SFX'}
-            className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold border transition cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 px-2 sm:px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold border transition cursor-pointer ${
               sfxEnabled
                 ? 'bg-emerald-900/80 hover:bg-emerald-800 text-amber-200 border-amber-300/35'
                 : 'bg-black/45 hover:bg-black/65 text-slate-400 border-slate-600/50'
             }`}
           >
             {sfxEnabled ? (
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" className="w-4 h-4 shrink-0" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" aria-hidden="true">
                 <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
                 <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
                 <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
               </svg>
             ) : (
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" className="w-4 h-4 shrink-0 text-slate-400" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-slate-400" aria-hidden="true">
                 <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
                 <line x1="23" y1="9" x2="17" y2="15" />
                 <line x1="17" y1="9" x2="23" y2="15" />
@@ -454,21 +469,21 @@ export function GameTable({
             disabled={voice.requestingMic}
             onClick={() => void voice.toggleMic()}
             title="Bấm bật/tắt mic hoặc giữ phím Space để nói (Push-to-Talk)"
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold border transition cursor-pointer ${
+            className={`inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-sm font-semibold border transition cursor-pointer ${
               voice.isMicLive
                 ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-300 shadow-[0_0_14px_rgba(52,211,153,0.45)]'
                 : 'bg-black/45 hover:bg-black/65 text-emerald-100 border-emerald-600/50'
             }`}
           >
             {voice.isMicLive ? (
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" className="w-4 h-4 shrink-0" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" aria-hidden="true">
                 <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
                 <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
                 <line x1="12" y1="19" x2="12" y2="23" />
                 <line x1="8" y1="23" x2="16" y2="23" />
               </svg>
             ) : (
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" className="w-4 h-4 shrink-0 text-rose-300" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-rose-300" aria-hidden="true">
                 <line x1="1" y1="1" x2="23" y2="23" />
                 <path d="M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6" />
                 <path d="M17 16.95A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.11 1.23" />
@@ -476,7 +491,7 @@ export function GameTable({
                 <line x1="8" y1="23" x2="16" y2="23" />
               </svg>
             )}
-            <span>
+            <span className="hidden sm:inline">
               {voice.requestingMic
                 ? 'Đang mở mic...'
                 : voice.pttActive && !voice.micToggleOn
@@ -484,6 +499,9 @@ export function GameTable({
                   : voice.micToggleOn
                     ? 'Mic: Bật'
                     : 'Mic: Tắt'}
+            </span>
+            <span className="sm:hidden">
+              {voice.requestingMic ? '...' : voice.isMicLive ? 'Bật' : 'Tắt'}
             </span>
           </button>
 
@@ -494,12 +512,23 @@ export function GameTable({
           <button
             type="button"
             onClick={onLeaveRoom}
-            className="text-xs sm:text-sm font-medium px-3 py-1.5 rounded-lg bg-rose-950/70 hover:bg-rose-900/90 text-rose-200 border border-rose-500/35 transition cursor-pointer"
+            className="text-[11px] sm:text-sm font-medium px-2 sm:px-3 py-1.5 rounded-lg bg-rose-950/70 hover:bg-rose-900/90 text-rose-200 border border-rose-500/35 transition cursor-pointer"
           >
-            Rời phòng
+            <span className="hidden sm:inline">Rời phòng</span>
+            <span className="sm:hidden">Rời</span>
           </button>
         </div>
       </header>
+
+      {/* Non-blocking Reconnecting Pill when mobile network drops momentarily */}
+      {!connected && (
+        <div
+          role="status"
+          className="shrink-0 bg-amber-500/20 border-b border-amber-400/40 px-3 py-1 text-center text-[11px] sm:text-xs font-semibold text-amber-200"
+        >
+          Mạng không ổn định — đang tự động kết nối lại vào bàn...
+        </div>
+      )}
 
       {/* Friendly Microphone Permission Error Banner */}
       {voice.micError && (
@@ -519,11 +548,11 @@ export function GameTable({
       )}
 
       {/* Main Casino Table Area */}
-      <main className="flex-1 min-h-0 relative flex flex-col justify-between p-2 sm:p-4">
+      <main className="flex-1 min-h-0 relative flex flex-col justify-between p-1.5 sm:p-4">
         {/* Oval Table Felt Surface */}
-        <div className="relative flex-1 min-h-0 max-w-5xl w-full mx-auto rounded-[2.5rem] sm:rounded-[4rem] casino-table-oval flex flex-col justify-between p-3 sm:p-5">
+        <div className="relative flex-1 min-h-0 max-w-5xl w-full mx-auto rounded-[1.75rem] sm:rounded-[4rem] casino-table-oval flex flex-col justify-between p-2 sm:p-5">
           {/* Top Seat */}
-          <div className="flex justify-center min-h-[54px] sm:min-h-[60px] items-start z-10">
+          <div className="flex justify-center min-h-[40px] sm:min-h-[60px] items-start z-10">
             {seats.top ? (
               <SeatBadge
                 player={seats.top}
@@ -538,16 +567,16 @@ export function GameTable({
                 position="top"
               />
             ) : (
-              <div className="text-xs text-emerald-200/35 pt-2">
+              <div className="text-xs text-emerald-200/35 pt-1 sm:pt-2">
                 {state.phase === 'WAITING' ? 'Ghế trống' : ''}
               </div>
             )}
           </div>
 
           {/* Middle Row: Left Seat | Center Play Area | Right Seat */}
-          <div className="flex-1 min-h-0 flex items-center justify-between gap-2 sm:gap-4 my-1">
+          <div className="flex-1 min-h-0 flex items-center justify-between gap-1 sm:gap-4 my-0.5 sm:my-1">
             {/* Left Seat */}
-            <div className="w-24 sm:w-36 flex justify-start shrink-0 z-10">
+            <div className="w-[74px] sm:w-36 flex justify-start shrink-0 z-10">
               {seats.left && (
                 <SeatBadge
                   player={seats.left}
@@ -617,11 +646,11 @@ export function GameTable({
 
               {/* PLAYING PHASE */}
               {state.phase === 'PLAYING' && (
-                <div className="w-full max-w-md flex flex-col items-center gap-2.5 sm:gap-3">
+                <div className="w-full max-w-md flex flex-col items-center gap-1.5 sm:gap-3 min-w-0">
                   {/* Turn indicator & 25s countdown bar */}
-                  <div className="w-full max-w-xs space-y-1.5">
-                    <div className="flex items-center justify-between text-xs sm:text-sm font-semibold px-1">
-                      <span className={isMyTurn ? 'text-amber-300' : 'text-emerald-100'}>
+                  <div className="w-full max-w-[190px] sm:max-w-xs space-y-1 sm:space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] sm:text-sm font-semibold px-1 gap-1">
+                      <span className={`truncate ${isMyTurn ? 'text-amber-300' : 'text-emerald-100'}`}>
                         {isMyTurn
                           ? '★ Lượt của bạn'
                           : currentTurnPlayer
@@ -629,14 +658,14 @@ export function GameTable({
                             : ''}
                       </span>
                       <span
-                        className={`font-mono font-bold ${
+                        className={`font-mono font-bold shrink-0 ${
                           remainingSeconds <= 5 ? 'text-rose-300' : 'text-amber-200'
                         }`}
                       >
                         {remainingSeconds}s
                       </span>
                     </div>
-                    <div className="w-full h-2 rounded-full bg-black/45 overflow-hidden border border-white/10">
+                    <div className="w-full h-1.5 sm:h-2 rounded-full bg-black/45 overflow-hidden border border-white/10">
                       <div
                         className={`h-full transition-[width] duration-100 ease-linear ${timerBarColor}`}
                         style={{ width: `${timerPercent}%` }}
@@ -646,41 +675,59 @@ export function GameTable({
 
                   {/* Chop callout banner */}
                   {state.chopNotice && (
-                    <div className="px-3 py-1 rounded-full bg-amber-500/25 border border-amber-400/70 text-amber-200 text-xs sm:text-sm font-bold animate-bounce">
+                    <div className="px-2.5 sm:px-3 py-0.5 sm:py-1 rounded-full bg-amber-500/25 border border-amber-400/70 text-amber-200 text-[11px] sm:text-sm font-bold animate-bounce max-w-full truncate">
                       {state.chopNotice}
                     </div>
                   )}
 
                   {/* Played cards in center */}
-                  <div className="min-h-[92px] sm:min-h-[112px] flex flex-col items-center justify-center">
+                  <div className="min-h-[68px] sm:min-h-[112px] flex flex-col items-center justify-center max-w-full">
                     {state.lastCombo ? (
-                      <div className="flex flex-col items-center gap-1.5">
-                        <div className="flex items-center justify-center">
+                      <div className="flex flex-col items-center gap-1 sm:gap-1.5 max-w-full">
+                        {/* Compact center cards on mobile so 6–8 card combos never collide with side seats */}
+                        <div className="flex sm:hidden items-center justify-center max-w-full">
+                          {state.lastCombo.cards.map((card, idx) => (
+                            <PlayingCard
+                              key={card}
+                              card={card}
+                              size={state.lastCombo!.cards.length >= 5 ? 'xs' : 'sm'}
+                              className={
+                                idx === 0
+                                  ? ''
+                                  : state.lastCombo!.cards.length >= 5
+                                    ? '-ml-3'
+                                    : '-ml-4'
+                              }
+                            />
+                          ))}
+                        </div>
+                        {/* Spacious center cards on desktop */}
+                        <div className="hidden sm:flex items-center justify-center">
                           {state.lastCombo.cards.map((card, idx) => (
                             <PlayingCard
                               key={card}
                               card={card}
                               size="sm"
-                              className={idx === 0 ? '' : '-ml-4 sm:-ml-3'}
+                              className={idx === 0 ? '' : '-ml-3'}
                             />
                           ))}
                         </div>
-                        <span className="text-[11px] sm:text-xs text-emerald-100/85 bg-black/35 px-2.5 py-0.5 rounded-full border border-white/10">
+                        <span className="text-[10px] sm:text-xs text-emerald-100/85 bg-black/35 px-2 sm:px-2.5 py-0.5 rounded-full border border-white/10 truncate max-w-full">
                           {state.lastPlayedByName} • {COMBO_LABELS[state.lastCombo.type]}
                         </span>
                       </div>
                     ) : (
-                      <div className="px-4 py-3 rounded-xl bg-black/25 border border-dashed border-emerald-400/30 text-xs sm:text-sm text-emerald-100/80">
+                      <div className="px-3 sm:px-4 py-2 sm:py-3 rounded-xl bg-black/25 border border-dashed border-emerald-400/30 text-[11px] sm:text-sm text-emerald-100/80">
                         {state.mustIncludeCard !== null
-                          ? `Lượt đầu ván 1 — bắt buộc kèm ${formatCard(state.mustIncludeCard)}`
-                          : 'Vòng mới — tự do ra bộ bài hợp lệ'}
+                          ? `Ván 1 — bắt buộc kèm ${formatCard(state.mustIncludeCard)}`
+                          : 'Vòng mới — tự do ra bài'}
                       </div>
                     )}
                   </div>
 
                   {/* Subtle last action ticker */}
                   {state.lastAction && (
-                    <p className="text-[11px] sm:text-xs text-emerald-200/75 line-clamp-2 max-w-sm">
+                    <p className="text-[10px] sm:text-xs text-emerald-200/75 line-clamp-1 sm:line-clamp-2 max-w-xs sm:max-w-sm">
                       {state.lastAction}
                     </p>
                   )}
@@ -784,7 +831,7 @@ export function GameTable({
             </div>
 
             {/* Right Seat */}
-            <div className="w-24 sm:w-36 flex justify-end shrink-0 z-10">
+            <div className="w-[74px] sm:w-36 flex justify-end shrink-0 z-10">
               {seats.right && (
                 <SeatBadge
                   player={seats.right}
@@ -803,11 +850,11 @@ export function GameTable({
           </div>
 
           {/* Bottom Self Seat Badge (with green speaking ring & 3s chat bubble) */}
-          <div className="flex items-center justify-center gap-2 flex-wrap min-h-[34px] z-10">
+          <div className="flex items-center justify-center gap-1.5 sm:gap-2 flex-wrap min-h-[26px] sm:min-h-[34px] z-10">
             {myPlayer && (
-              <div className="relative flex items-center gap-2">
+              <div className="relative flex items-center gap-1.5 sm:gap-2">
                 {myChatBubble && (
-                  <div className="absolute bottom-full left-0 mb-2 z-30 max-w-[220px] px-3 py-1.5 rounded-2xl bg-white text-slate-900 text-xs font-semibold shadow-xl border border-amber-300/80 break-words pointer-events-none">
+                  <div className="absolute bottom-full left-0 mb-2 z-30 max-w-[180px] sm:max-w-[220px] px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-2xl bg-white text-slate-900 text-[11px] sm:text-xs font-semibold shadow-xl border border-amber-300/80 break-words pointer-events-none">
                     {myChatBubble}
                   </div>
                 )}
@@ -821,7 +868,7 @@ export function GameTable({
                     />
                   )}
                   <div
-                    className={`relative w-7 h-7 rounded-full flex items-center justify-center font-bold text-xs transition-all duration-150 ${
+                    className={`relative w-6 h-6 sm:w-7 sm:h-7 rounded-full flex items-center justify-center font-bold text-[11px] sm:text-xs transition-all duration-150 ${
                       amISpeaking
                         ? 'ring-[3px] ring-emerald-400 shadow-[0_0_16px_rgba(52,211,153,0.95)] bg-emerald-600 text-white'
                         : 'bg-emerald-800 text-amber-200 border border-emerald-400/50'
@@ -832,14 +879,14 @@ export function GameTable({
                 </div>
 
                 <div
-                  className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold border ${
+                  className={`inline-flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-0.5 sm:py-1 rounded-full text-[11px] sm:text-xs font-semibold border ${
                     isMyTurn
                       ? 'bg-amber-400 text-emerald-950 border-amber-300 shadow-[0_0_16px_rgba(251,191,36,0.5)]'
                       : 'bg-black/45 text-emerald-100 border-emerald-500/35'
                   }`}
                 >
                   <span>{myPlayer.name} (Bạn)</span>
-                  {myPlayer.isHost && <span className="opacity-80">• Chủ phòng</span>}
+                  {myPlayer.isHost && <span className="opacity-80 hidden sm:inline">• Chủ phòng</span>}
                   {state.phase === 'PLAYING' && myPlayer.passed && myPlayer.finishedRank === null && (
                     <span className="text-rose-300">• Đã bỏ lượt</span>
                   )}
@@ -851,14 +898,14 @@ export function GameTable({
             )}
 
             {actionError && (
-              <span className="text-xs font-semibold px-3 py-1 rounded-full bg-rose-950/90 text-rose-200 border border-rose-500/50">
+              <span className="text-[11px] sm:text-xs font-semibold px-2.5 sm:px-3 py-0.5 sm:py-1 rounded-full bg-rose-950/90 text-rose-200 border border-rose-500/50">
                 {actionError}
               </span>
             )}
 
             {!actionError && moveValidation.hint && (
               <span
-                className={`text-xs font-semibold px-3 py-1 rounded-full border ${
+                className={`text-[11px] sm:text-xs font-semibold px-2.5 sm:px-3 py-0.5 sm:py-1 rounded-full border ${
                   moveValidation.canPlay
                     ? 'bg-emerald-950/90 text-emerald-300 border-emerald-400/60'
                     : 'bg-black/60 text-amber-200/90 border-amber-400/35'
@@ -871,49 +918,90 @@ export function GameTable({
         </div>
 
         {/* Bottom Player Hand & Controls */}
-        <section className="shrink-0 w-full max-w-4xl mx-auto pt-2 sm:pt-3 pb-1 flex flex-col items-center gap-2.5 sm:gap-3">
-          {/* Hand of cards */}
+        <section className="shrink-0 w-full max-w-4xl mx-auto pt-1 sm:pt-3 pb-1 flex flex-col items-center gap-1.5 sm:gap-3">
+          {/* Hand of cards — Mobile (<640px): stacked 2-row fan when >7 cards, 1-row when <=7 cards (never overflows 100vw) */}
           {displayedHand.length > 0 && (
-            <div className="w-full overflow-x-auto pt-6 pb-1 px-2 flex justify-center">
-              <div className="inline-flex items-end">
-                {displayedHand.map((card, idx) => (
-                  <PlayingCard
-                    key={card}
-                    card={card}
-                    size="lg"
-                    interactive={state.phase === 'PLAYING'}
-                    selected={selected.includes(card)}
-                    highlighted={
-                      state.phase === 'PLAYING' &&
-                      isMyTurn &&
-                      state.mustIncludeCard === card
-                    }
-                    onClick={() => toggleCard(card)}
-                    className={idx === 0 ? '' : handOverlapClass}
-                  />
-                ))}
+            <>
+              <div className="flex sm:hidden w-full max-w-full flex-col items-center justify-end pt-3.5 pb-0.5 px-1 min-w-0">
+                {mobileHandRows.map((row, rowIdx) => {
+                  const rowOverlap = getMobileRowOverlap(row.length);
+                  const isSecondRow = rowIdx > 0;
+                  return (
+                    <div
+                      key={rowIdx}
+                      className={`relative flex items-end justify-center max-w-full min-w-0 ${
+                        isSecondRow ? 'z-20 -mt-5' : 'z-10'
+                      }`}
+                    >
+                      {row.map((card, cardIdx) => (
+                        <PlayingCard
+                          key={card}
+                          card={card}
+                          size="mobile"
+                          interactive={state.phase === 'PLAYING'}
+                          selected={selected.includes(card)}
+                          highlighted={
+                            state.phase === 'PLAYING' &&
+                            isMyTurn &&
+                            state.mustIncludeCard === card
+                          }
+                          onClick={() => toggleCard(card)}
+                          className={cardIdx === 0 ? '' : rowOverlap}
+                        />
+                      ))}
+                    </div>
+                  );
+                })}
               </div>
-            </div>
+
+              {/* Hand of cards — PC (sm: / md:+): spacious single-row layout preserved */}
+              <div className="hidden sm:flex w-full overflow-x-auto pt-6 pb-1 px-2 justify-center">
+                <div className="inline-flex items-end">
+                  {displayedHand.map((card, idx) => (
+                    <PlayingCard
+                      key={card}
+                      card={card}
+                      size="lg"
+                      interactive={state.phase === 'PLAYING'}
+                      selected={selected.includes(card)}
+                      highlighted={
+                        state.phase === 'PLAYING' &&
+                        isMyTurn &&
+                        state.mustIncludeCard === card
+                      }
+                      onClick={() => toggleCard(card)}
+                      className={idx === 0 ? '' : handOverlapClass}
+                    />
+                  ))}
+                </div>
+              </div>
+            </>
           )}
 
           {/* Action Controls */}
           {state.phase === 'PLAYING' && (
-            <div className="flex items-center justify-center gap-2 sm:gap-3 flex-wrap pr-20 sm:pr-0">
+            <div className="w-full flex items-center justify-center gap-1.5 sm:gap-3 flex-wrap pl-1 pr-12 sm:px-0">
               <button
                 type="button"
                 onClick={() => setSortMode((m) => (m === 'value' ? 'combo' : 'value'))}
-                className="px-3.5 sm:px-4 py-2.5 rounded-xl bg-emerald-900/90 hover:bg-emerald-800 text-emerald-100 border border-emerald-500/40 text-xs sm:text-sm font-semibold transition cursor-pointer"
+                className="px-2.5 sm:px-4 py-2 sm:py-2.5 rounded-xl bg-emerald-900/90 hover:bg-emerald-800 text-emerald-100 border border-emerald-500/40 text-xs sm:text-sm font-semibold transition cursor-pointer"
               >
-                Xếp bài: {sortMode === 'value' ? 'Giá trị' : 'Theo bộ'}
+                <span className="hidden sm:inline">
+                  Xếp bài: {sortMode === 'value' ? 'Giá trị' : 'Theo bộ'}
+                </span>
+                <span className="sm:hidden">
+                  Xếp: {sortMode === 'value' ? 'Giá trị' : 'Bộ'}
+                </span>
               </button>
 
               {selected.length > 0 && (
                 <button
                   type="button"
                   onClick={() => setSelected([])}
-                  className="px-3 sm:px-3.5 py-2.5 rounded-xl bg-black/40 hover:bg-black/60 text-emerald-200 border border-emerald-700/60 text-xs sm:text-sm font-semibold transition cursor-pointer"
+                  className="px-2.5 sm:px-3.5 py-2 sm:py-2.5 rounded-xl bg-black/40 hover:bg-black/60 text-emerald-200 border border-emerald-700/60 text-xs sm:text-sm font-semibold transition cursor-pointer"
                 >
-                  Bỏ chọn ({selected.length})
+                  <span className="hidden sm:inline">Bỏ chọn ({selected.length})</span>
+                  <span className="sm:hidden">Hủy ({selected.length})</span>
                 </button>
               )}
 
@@ -924,7 +1012,7 @@ export function GameTable({
                   setSelected([]);
                   onPass();
                 }}
-                className="px-4 sm:px-5 py-2.5 rounded-xl bg-slate-800/90 hover:bg-slate-700 disabled:opacity-35 disabled:cursor-not-allowed text-white border border-slate-500/40 text-xs sm:text-sm font-bold transition cursor-pointer"
+                className="px-3 sm:px-5 py-2 sm:py-2.5 rounded-xl bg-slate-800/90 hover:bg-slate-700 disabled:opacity-35 disabled:cursor-not-allowed text-white border border-slate-500/40 text-xs sm:text-sm font-bold transition cursor-pointer"
               >
                 Bỏ lượt
               </button>
@@ -933,7 +1021,7 @@ export function GameTable({
                 type="button"
                 disabled={!moveValidation.canPlay}
                 onClick={handlePlay}
-                className={`px-6 sm:px-8 py-2.5 rounded-xl font-extrabold text-sm sm:text-base shadow-lg transition ${
+                className={`px-4 sm:px-8 py-2 sm:py-2.5 rounded-xl font-extrabold text-xs sm:text-base shadow-lg transition ${
                   moveValidation.canPlay
                     ? moveValidation.isOutOfRoundChop
                       ? 'bg-gradient-to-r from-orange-400 to-rose-500 hover:from-orange-300 hover:to-rose-400 text-white shadow-rose-900/50 cursor-pointer'
