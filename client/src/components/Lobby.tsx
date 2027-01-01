@@ -3,6 +3,7 @@ import { type FormEvent, useState } from 'react';
 interface LobbyProps {
   connected: boolean;
   initialName: string;
+  initialRoomCode?: string;
   busy: boolean;
   error: string | null;
   onCreateRoom: (playerName: string) => void;
@@ -12,14 +13,16 @@ interface LobbyProps {
 export function Lobby({
   connected,
   initialName,
+  initialRoomCode = '',
   busy,
   error,
   onCreateRoom,
   onJoinRoom,
 }: LobbyProps) {
   const [playerName, setPlayerName] = useState(initialName);
-  const [roomCode, setRoomCode] = useState('');
+  const [roomCode, setRoomCode] = useState(initialRoomCode);
   const [localError, setLocalError] = useState<string | null>(null);
+  const isInvited = initialRoomCode.length === 4;
 
   const displayError = localError ?? error;
 
@@ -75,6 +78,16 @@ export function Lobby({
 
         {/* Main Card */}
         <section className="rounded-2xl bg-emerald-950/80 backdrop-blur-md border border-amber-300/25 shadow-2xl p-6 space-y-5">
+          {isInvited && (
+            <div className="rounded-xl bg-amber-400/15 border border-amber-300/50 px-3.5 py-2.5 text-xs sm:text-sm text-amber-100 text-center font-medium">
+              🎉 Bạn được mời vào phòng{' '}
+              <span className="font-mono font-extrabold text-amber-300 tracking-wider">
+                {initialRoomCode}
+              </span>{' '}
+              — nhập tên rồi bấm <span className="font-bold">Vào phòng</span>!
+            </div>
+          )}
+
           {/* Player Name Input */}
           <div className="space-y-2">
             <label
@@ -133,7 +146,11 @@ export function Lobby({
             <button
               type="submit"
               disabled={!connected || busy}
-              className="px-5 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold transition cursor-pointer shrink-0"
+              className={`px-5 py-3 rounded-xl disabled:opacity-50 disabled:cursor-not-allowed font-bold transition cursor-pointer shrink-0 ${
+                isInvited
+                  ? 'bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-emerald-950 shadow-lg'
+                  : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+              }`}
             >
               Vào phòng
             </button>

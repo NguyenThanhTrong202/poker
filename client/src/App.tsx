@@ -23,6 +23,25 @@ const MAX_CHAT_HISTORY = 80;
 const HEALTH_KEEPALIVE_MS = 4 * 60_000;
 const SERVER_URL = (import.meta.env.VITE_SERVER_URL ?? '').trim().replace(/\/+$/, '');
 
+function readInviteRoomCodeFromUrl(): string {
+  if (typeof window === 'undefined') return '';
+  const raw = new URLSearchParams(window.location.search).get('room') ?? '';
+  return raw
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .slice(0, 4);
+}
+
+function clearInviteQueryParam(): void {
+  if (typeof window === 'undefined') return;
+  const url = new URL(window.location.href);
+  if (url.searchParams.has('room')) {
+    url.searchParams.delete('room');
+    window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+  }
+}
+
 export default function App() {
   const [socketInstance, setSocketInstance] = useState<Socket<
     ServerToClientEvents,
@@ -32,6 +51,7 @@ export default function App() {
   const [connected, setConnected] = useState(false);
   const [busy, setBusy] = useState(false);
   const [roomState, setRoomState] = useState<RoomStatePayload | null>(null);
+  const [inviteRoomCode, setInviteRoomCode] = useState<string>(() => readInviteRoomCodeFromUrl());
   const [lobbyError, setLobbyError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -307,6 +327,8 @@ export default function App() {
         playerToken: res.data.playerToken,
         playerName,
       });
+      clearInviteQueryParam();
+      setInviteRoomCode('');
     });
   };
 
@@ -330,6 +352,8 @@ export default function App() {
         playerToken: res.data.playerToken,
         playerName,
       });
+      clearInviteQueryParam();
+      setInviteRoomCode('');
     });
   };
 
@@ -395,6 +419,7 @@ export default function App() {
       <Lobby
         connected={connected}
         initialName={loadLastPlayerName()}
+        initialRoomCode={inviteRoomCode}
         busy={busy}
         error={lobbyError}
         onCreateRoom={handleCreateRoom}

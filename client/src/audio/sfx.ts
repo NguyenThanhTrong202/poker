@@ -1,10 +1,26 @@
 /**
  * Lightweight procedural SFX engine using Web Audio API (zero external MP3 assets).
- * Uses strictly a single reused AudioContext singleton and disconnects every node on end
- * so long mobile sessions never leak audio-graph memory in Safari/Chrome.
+ * Routes all sounds through a single master GainNode + DynamicsCompressorNode so output
+ * is ~2–2.5x louder, punchy, and distortion-free on phone speakers while strictly reusing
+ * one singleton AudioContext and disconnecting every finished node to prevent RAM leaks.
  */
 
-const SFX_STORAGE_KEY = 'tlmn_sfx_enabled';
+export type SfxVolumeLevel = 'high' | 'medium' | 'off';
+
+const SFX_LEVEL_STORAGE_KEY = 'tlmn_sfx_volume_level';
+const LEGACY_SFX_STORAGE_KEY = 'tlmn_sfx_enabled';
+
+const MASTER_GAIN_BY_LEVEL: Record<SfxVolumeLevel, number> = {
+  high: 2.35,
+  medium: 1.15,
+  off: 0,
+};
+
+export const SFX_LEVEL_LABELS: Record<SfxVolumeLevel, string> = {
+  high: 'To',
+  medium: 'Vừa',
+  off: 'Tắt',
+};
 
 function safeDisconnect(node: AudioNode): void {
   try {
@@ -16,52 +32,100 @@ function safeDisconnect(node: AudioNode): void {
 
 class SoundEffectsEngine {
   private ctx: AudioContext | null = null;
+  private masterGain: GainNode | null = null;
+  private compressor: DynamicsCompressorNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
-  private enabled: boolean;
+  private volumeLevel: SfxVolumeLevel;
 
   constructor() {
-    this.enabled = this.loadPreference();
+    this.volumeLevel = this.loadPreference();
   }
 
-  private loadPreference(): boolean {
-    if (typeof window === 'undefined') return true;
-    const saved = window.localStorage.getItem(SFX_STORAGE_KEY);
-    return saved === null ? true : saved === 'true';
+  private loadPreference(): SfxVolumeLevel {
+    if (typeof window === 'undefined') return 'high';
+    const saved = window.localStorage.getItem(SFX_LEVEL_STORAGE_KEY);
+    if (saved === 'high' || saved === 'medium' || saved === 'off') {
+      return saved;
+    }
+    const legacy = window.localStorage.getItem(LEGACY_SFX_STORAGE_KEY);
+    if (legacy === 'false') return 'off';
+    return 'high';
+  }
+
+  getVolumeLevel(): SfxVolumeLevel {
+    return this.volumeLevel;
+  }
+
+  setVolumeLevel(level: SfxVolumeLevel): void {
+    this.volumeLevel = level;
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(SFX_LEVEL_STORAGE_KEY, level);
+    }
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setValueAtTime(
+        MASTER_GAIN_BY_LEVEL[level],
+        this.ctx.currentTime,
+      );
+    }
+  }
+
+  cycleVolumeLevel(): SfxVolumeLevel {
+    const order: SfxVolumeLevel[] = ['high', 'medium', 'off'];
+    const next = order[(order.indexOf(this.volumeLevel) + 1) % order.length]!;
+    this.setVolumeLevel(next);
+    return next;
   }
 
   isEnabled(): boolean {
-    return this.enabled;
-  }
-
-  setEnabled(next: boolean): void {
-    this.enabled = next;
-    if (typeof window !== 'undefined') {
-      window.localStorage.setItem(SFX_STORAGE_KEY, String(next));
-    }
+    return this.volumeLevel !== 'off';
   }
 
   /** Lazily initializes and resumes the single AudioContext singleton. */
   unlock(): void {
-    const ctx = this.getContext();
-    if (ctx && ctx.state === 'suspended') {
-      ctx.resume().catch(() => {});
+    const bus = this.getAudioBus();
+    if (bus && bus.ctx.state === 'suspended') {
+      bus.ctx.resume().catch(() => {});
     }
   }
 
-  private getContext(): AudioContext | null {
+  private getAudioBus(): { ctx: AudioContext; output: GainNode } | null {
     if (typeof window === 'undefined') return null;
     const Ctor =
       window.AudioContext ||
       (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!Ctor) return null;
+
     if (!this.ctx || this.ctx.state === 'closed') {
-      this.ctx = new Ctor();
+      const ctx = new Ctor();
+      const masterGain = ctx.createGain();
+      masterGain.gain.setValueAtTime(
+        MASTER_GAIN_BY_LEVEL[this.volumeLevel],
+        ctx.currentTime,
+      );
+
+      // DynamicsCompressorNode prevents speaker clipping/distortion at high phone volumes
+      const compressor = ctx.createDynamicsCompressor();
+      compressor.threshold.setValueAtTime(-14, ctx.currentTime);
+      compressor.knee.setValueAtTime(12, ctx.currentTime);
+      compressor.ratio.setValueAtTime(6, ctx.currentTime);
+      compressor.attack.setValueAtTime(0.003, ctx.currentTime);
+      compressor.release.setValueAtTime(0.15, ctx.currentTime);
+
+      masterGain.connect(compressor);
+      compressor.connect(ctx.destination);
+
+      this.ctx = ctx;
+      this.masterGain = masterGain;
+      this.compressor = compressor;
       this.noiseBuffer = null;
     }
+
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
-    return this.ctx;
+
+    if (!this.masterGain) return null;
+    return { ctx: this.ctx, output: this.masterGain };
   }
 
   private getNoiseBuffer(ctx: AudioContext): AudioBuffer {
@@ -80,6 +144,7 @@ class SoundEffectsEngine {
 
   private scheduleNoiseBurst(
     ctx: AudioContext,
+    output: AudioNode,
     startTime: number,
     duration: number,
     freqStart: number,
@@ -104,12 +169,12 @@ class SoundEffectsEngine {
 
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.0001, startTime);
-    gain.gain.linearRampToValueAtTime(peakGain, startTime + Math.min(0.008, duration * 0.25));
+    gain.gain.linearRampToValueAtTime(peakGain, startTime + Math.min(0.007, duration * 0.22));
     gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
 
     src.connect(filter);
     filter.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(output);
 
     src.onended = () => {
       src.onended = null;
@@ -124,6 +189,7 @@ class SoundEffectsEngine {
 
   private scheduleTone(
     ctx: AudioContext,
+    output: AudioNode,
     startTime: number,
     duration: number,
     freqStart: number,
@@ -147,7 +213,7 @@ class SoundEffectsEngine {
     gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
 
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(output);
 
     osc.onended = () => {
       osc.onended = null;
@@ -159,73 +225,102 @@ class SoundEffectsEngine {
     osc.stop(startTime + duration + 0.015);
   }
 
-  /** Tiếng chia bài: 5 tiếng lướt lá bài liên tiếp sắc gọn */
-  playDeal(): void {
-    if (!this.enabled) return;
-    const ctx = this.getContext();
-    if (!ctx) return;
+  /** Tiếng chuông nhẹ rõ ràng báo khi đến lượt của bạn */
+  playYourTurn(): void {
+    if (!this.isEnabled()) return;
+    const bus = this.getAudioBus();
+    if (!bus) return;
 
+    const { ctx, output } = bus;
+    const now = ctx.currentTime;
+    // Crisp bright two-note chime (G5 -> B5) with subtle bell overtone
+    this.scheduleTone(ctx, output, now, 0.16, 783.99, 783.99, 0.2, 'sine');
+    this.scheduleTone(ctx, output, now, 0.14, 1567.98, 1567.98, 0.06, 'triangle');
+    this.scheduleTone(ctx, output, now + 0.095, 0.26, 987.77, 987.77, 0.24, 'sine');
+    this.scheduleTone(ctx, output, now + 0.095, 0.2, 1975.53, 1975.53, 0.07, 'triangle');
+  }
+
+  /** Tiếng chia bài: 5 tiếng lướt lá bài liên tiếp sắc và rõ */
+  playDeal(): void {
+    if (!this.isEnabled()) return;
+    const bus = this.getAudioBus();
+    if (!bus) return;
+
+    const { ctx, output } = bus;
     const now = ctx.currentTime;
     for (let i = 0; i < 5; i++) {
-      const t = now + i * 0.06;
-      const baseFreq = 1800 + i * 160;
-      this.scheduleNoiseBurst(ctx, t, 0.042, baseFreq, baseFreq * 1.25, 0.14, 2.2, 'bandpass');
+      const t = now + i * 0.058;
+      const baseFreq = 1900 + i * 170;
+      this.scheduleNoiseBurst(
+        ctx,
+        output,
+        t,
+        0.048,
+        baseFreq,
+        baseFreq * 1.25,
+        0.24,
+        2.0,
+        'bandpass',
+      );
     }
   }
 
-  /** Tiếng đánh bài: tiếng quẹt bài + gõ nỉ trầm ấm */
+  /** Tiếng đánh bài: tiếng quẹt bài sắc nét + gõ mặt bàn vang chắc */
   playCardPlay(): void {
-    if (!this.enabled) return;
-    const ctx = this.getContext();
-    if (!ctx) return;
+    if (!this.isEnabled()) return;
+    const bus = this.getAudioBus();
+    if (!bus) return;
 
+    const { ctx, output } = bus;
     const now = ctx.currentTime;
-    this.scheduleNoiseBurst(ctx, now, 0.045, 2500, 1400, 0.16, 1.4, 'highpass');
-    this.scheduleTone(ctx, now, 0.075, 195, 72, 0.16, 'triangle');
+    this.scheduleNoiseBurst(ctx, output, now, 0.05, 2600, 1300, 0.28, 1.3, 'highpass');
+    this.scheduleTone(ctx, output, now, 0.085, 215, 76, 0.28, 'triangle');
   }
 
-  /** Tiếng bỏ lượt: 2 nốt trầm nhẹ hạ tông */
+  /** Tiếng bỏ lượt: 2 nốt trầm rõ ràng hạ tông */
   playPass(): void {
-    if (!this.enabled) return;
-    const ctx = this.getContext();
-    if (!ctx) return;
+    if (!this.isEnabled()) return;
+    const bus = this.getAudioBus();
+    if (!bus) return;
 
+    const { ctx, output } = bus;
     const now = ctx.currentTime;
-    this.scheduleTone(ctx, now, 0.09, 340, 290, 0.1, 'sine');
-    this.scheduleTone(ctx, now + 0.075, 0.12, 260, 200, 0.09, 'sine');
+    this.scheduleTone(ctx, output, now, 0.095, 350, 295, 0.16, 'sine');
+    this.scheduleTone(ctx, output, now + 0.075, 0.13, 265, 195, 0.15, 'sine');
   }
 
-  /** Tiếng chặt heo kịch tính: cú đập bass + tiếng chém bài + hợp âm sức mạnh */
+  /** Tiếng chặt heo kịch tính: cú đập bass mạnh + tiếng chém bài + hợp âm vang */
   playChop(): void {
-    if (!this.enabled) return;
-    const ctx = this.getContext();
-    if (!ctx) return;
+    if (!this.isEnabled()) return;
+    const bus = this.getAudioBus();
+    if (!bus) return;
 
+    const { ctx, output } = bus;
     const now = ctx.currentTime;
-    // Heavy low impact
-    this.scheduleTone(ctx, now, 0.28, 165, 38, 0.34, 'sine');
-    // Dramatic card slash noise
-    this.scheduleNoiseBurst(ctx, now, 0.17, 3600, 750, 0.28, 1.3, 'bandpass');
+    // Heavy punchy bass impact
+    this.scheduleTone(ctx, output, now, 0.3, 175, 40, 0.48, 'sine');
+    // Sharp card-slash sweep
+    this.scheduleNoiseBurst(ctx, output, now, 0.19, 3800, 720, 0.4, 1.25, 'bandpass');
 
-    // Dramatic filtered power chord (A3 + E4 + A4) with guaranteed node disconnect
+    // Dramatic filtered power chord (A3 + E4 + A4) with guaranteed disconnect
     const chord = [220, 329.63, 440];
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(2200, now);
-    filter.frequency.exponentialRampToValueAtTime(520, now + 0.45);
-    filter.connect(ctx.destination);
+    filter.frequency.setValueAtTime(2500, now);
+    filter.frequency.exponentialRampToValueAtTime(560, now + 0.48);
+    filter.connect(output);
 
     let remainingOscs = chord.length;
 
     for (const freq of chord) {
       const osc = ctx.createOscillator();
       osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(freq, now + 0.02);
+      osc.frequency.setValueAtTime(freq, now + 0.015);
 
       const gain = ctx.createGain();
-      gain.gain.setValueAtTime(0.0001, now + 0.02);
-      gain.gain.linearRampToValueAtTime(0.085, now + 0.05);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.46);
+      gain.gain.setValueAtTime(0.0001, now + 0.015);
+      gain.gain.linearRampToValueAtTime(0.14, now + 0.045);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.5);
 
       osc.connect(gain);
       gain.connect(filter);
@@ -240,51 +335,54 @@ class SoundEffectsEngine {
         }
       };
 
-      osc.start(now + 0.02);
-      osc.stop(now + 0.48);
+      osc.start(now + 0.015);
+      osc.stop(now + 0.52);
     }
   }
 
   /** Tiếng cướp vòng: chặt mạnh kết hợp điểm nhấn vút cao */
   playStealRound(): void {
-    if (!this.enabled) return;
+    if (!this.isEnabled()) return;
     this.playChop();
-    const ctx = this.getContext();
-    if (!ctx) return;
+    const bus = this.getAudioBus();
+    if (!bus) return;
+    const { ctx, output } = bus;
     const now = ctx.currentTime;
-    this.scheduleTone(ctx, now + 0.06, 0.22, 440, 880, 0.14, 'triangle');
+    this.scheduleTone(ctx, output, now + 0.055, 0.24, 460, 920, 0.24, 'triangle');
   }
 
   /** Tiếng chiến thắng / Tới trắng: chuỗi hợp âm fanfare rộn ràng (C5 → E5 → G5 → C6) */
   playVictory(): void {
-    if (!this.enabled) return;
-    const ctx = this.getContext();
-    if (!ctx) return;
+    if (!this.isEnabled()) return;
+    const bus = this.getAudioBus();
+    if (!bus) return;
 
+    const { ctx, output } = bus;
     const now = ctx.currentTime;
     const notes = [523.25, 659.25, 783.99, 1046.5];
     notes.forEach((freq, idx) => {
       const t = now + idx * 0.09;
       const isLast = idx === notes.length - 1;
-      const dur = isLast ? 0.52 : 0.18;
-      this.scheduleTone(ctx, t, dur, freq, freq, isLast ? 0.18 : 0.13, 'triangle');
-      this.scheduleTone(ctx, t, dur, freq * 2, freq * 2, isLast ? 0.06 : 0.04, 'sine');
+      const dur = isLast ? 0.56 : 0.19;
+      this.scheduleTone(ctx, output, t, dur, freq, freq, isLast ? 0.28 : 0.2, 'triangle');
+      this.scheduleTone(ctx, output, t, dur, freq * 2, freq * 2, isLast ? 0.1 : 0.06, 'sine');
     });
   }
 
-  /** Tiếng báo gần hết giờ (5 giây cuối): sắc gọn, cao hơn ở 2 giây cuối */
+  /** Tiếng báo gần hết giờ (5 giây cuối): vang sắc gọn, gấp đôi nhịp ở 2 giây cuối */
   playTick(secondsLeft: number): void {
-    if (!this.enabled) return;
-    const ctx = this.getContext();
-    if (!ctx) return;
+    if (!this.isEnabled()) return;
+    const bus = this.getAudioBus();
+    if (!bus) return;
 
+    const { ctx, output } = bus;
     const now = ctx.currentTime;
     const urgent = secondsLeft <= 2;
-    const freq = urgent ? 1120 : 840;
-    const gain = urgent ? 0.15 : 0.1;
-    this.scheduleTone(ctx, now, 0.055, freq, freq * 0.92, gain, 'sine');
+    const freq = urgent ? 1160 : 880;
+    const gain = urgent ? 0.28 : 0.2;
+    this.scheduleTone(ctx, output, now, 0.06, freq, freq * 0.92, gain, 'sine');
     if (urgent) {
-      this.scheduleTone(ctx, now + 0.075, 0.05, freq * 1.12, freq, 0.1, 'sine');
+      this.scheduleTone(ctx, output, now + 0.075, 0.055, freq * 1.15, freq, 0.22, 'sine');
     }
   }
 }
