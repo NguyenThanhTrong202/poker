@@ -81,17 +81,3 @@
 .animate-turn-edge-flash {
   animation: turn-edge-flash 0.8s ease-out forwards;
 }
-
-/* Dedicated phone-landscape helpers (@media (orientation: landscape) and (max-height: 540px)) */
-@media (orientation: landscape) and (max-height: 540px) {
-  .phone-landscape-pad-safe {
-    padding-left: max(0.5rem, env(safe-area-inset-left));
-    padding-right: max(0.5rem, env(safe-area-inset-right));
-    padding-bottom: max(0.25rem, env(safe-area-inset-bottom));
-  }
-
-  .phone-landscape-table {
-    border-radius: 1.5rem;
-    padding: 0.35rem 0.6rem;
-  }
-}

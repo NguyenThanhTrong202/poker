@@ -45,7 +45,7 @@ function SuitSvg({ suit, className = 'w-4 h-4' }: SuitSvgProps) {
   }
 }
 
-export type CardSize = 'xs' | 'mobile' | 'landscape' | 'sm-landscape' | 'sm' | 'md' | 'lg';
+export type CardSize = 'xs' | 'mobile' | 'sm' | 'md' | 'lg';
 
 interface PlayingCardProps {
   card: CardId;
@@ -85,24 +85,6 @@ const SIZE_STYLES: Record<
     centerSuit: 'w-6 h-6 translate-y-2',
     pad: 'p-1',
     selectedLift: '-translate-y-4',
-    hideBottomCorner: true,
-  },
-  landscape: {
-    box: 'w-[64px] h-[90px] min-w-0 rounded-xl',
-    rank: 'text-[18px] leading-none',
-    cornerSuit: 'w-4 h-4',
-    centerSuit: 'w-7 h-7 translate-y-2',
-    pad: 'p-1.5',
-    selectedLift: '-translate-y-4',
-    hideBottomCorner: true,
-  },
-  'sm-landscape': {
-    box: 'w-11 h-16 rounded-lg',
-    rank: 'text-[13px] leading-none',
-    cornerSuit: 'w-3 h-3',
-    centerSuit: 'w-5 h-5 translate-y-1',
-    pad: 'p-1',
-    selectedLift: '-translate-y-3',
     hideBottomCorner: true,
   },
   sm: {

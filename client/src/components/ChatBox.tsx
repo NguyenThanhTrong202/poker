@@ -16,8 +16,6 @@ interface ChatBoxProps {
   isOpen: boolean;
   unreadCount: number;
   chatError: string | null;
-  hideFloatingTrigger?: boolean;
-  compactLandscape?: boolean;
   onToggleOpen: () => void;
   onSendMessage: (text: string) => void;
 }
@@ -35,8 +33,6 @@ export function ChatBox({
   isOpen,
   unreadCount,
   chatError,
-  hideFloatingTrigger = false,
-  compactLandscape = false,
   onToggleOpen,
   onSendMessage,
 }: ChatBoxProps) {
@@ -59,9 +55,6 @@ export function ChatBox({
   };
 
   if (!isOpen) {
-    if (hideFloatingTrigger) {
-      return null;
-    }
     return (
       <div className="fixed bottom-[calc(env(safe-area-inset-bottom)+0.5rem)] sm:bottom-3 right-2 sm:right-3 z-40">
         <button
@@ -97,11 +90,7 @@ export function ChatBox({
   return (
     <aside
       aria-label="Khung chat phòng chơi"
-      className={`fixed z-40 rounded-2xl bg-emerald-950/95 backdrop-blur-md border border-amber-300/35 shadow-2xl shadow-black/60 flex flex-col overflow-hidden select-text ${
-        compactLandscape
-          ? 'top-10 bottom-2 right-2 w-[290px] max-w-[calc(100vw-1rem)]'
-          : 'bottom-[calc(env(safe-area-inset-bottom)+0.5rem)] sm:bottom-3 right-2 sm:right-3 w-[calc(100vw-1rem)] max-w-[330px]'
-      }`}
+      className="fixed bottom-[calc(env(safe-area-inset-bottom)+0.5rem)] sm:bottom-3 right-2 sm:right-3 z-40 w-[calc(100vw-1rem)] max-w-[330px] rounded-2xl bg-emerald-950/95 backdrop-blur-md border border-amber-300/35 shadow-2xl shadow-black/60 flex flex-col overflow-hidden select-text"
     >
       {/* Header */}
       <div className="px-3.5 py-2.5 bg-black/35 border-b border-emerald-700/50 flex items-center justify-between gap-2">
@@ -134,9 +123,7 @@ export function ChatBox({
       {/* Message List */}
       <div
         ref={listRef}
-        className={`${
-          compactLandscape ? 'flex-1 min-h-0' : 'h-48 sm:h-56'
-        } overflow-y-auto p-3 space-y-2 text-xs sm:text-sm`}
+        className="h-48 sm:h-56 overflow-y-auto p-3 space-y-2 text-xs sm:text-sm"
       >
         {messages.length === 0 ? (
           <p className="text-center text-emerald-200/50 text-xs pt-12">
