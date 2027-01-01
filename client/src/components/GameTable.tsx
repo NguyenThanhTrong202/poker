@@ -498,7 +498,10 @@ export function GameTable({
 
       {/* Top Header Bar */}
       <header className="shrink-0 px-2 sm:px-5 py-1.5 sm:py-2 flex items-center justify-between gap-1.5 sm:gap-2 bg-black/30 border-b border-emerald-500/20">
-        <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
+        <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
+          <span className="hidden md:inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-900/80 border border-emerald-400/35 text-[11px] font-bold text-emerald-100 shrink-0">
+            ♠ Tiến Lên
+          </span>
           <div className="inline-flex items-center gap-1.5 sm:gap-2 px-2 sm:px-3 py-1 rounded-lg bg-emerald-950/90 border border-amber-300/35">
             <span className="text-[11px] text-emerald-200/70 hidden sm:inline">Phòng</span>
             <span className="font-mono font-extrabold text-xs sm:text-base tracking-widest text-amber-300">

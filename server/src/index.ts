@@ -119,6 +119,7 @@ io.on('connection', (socket) => {
       payload?.playerName ?? '',
       socket.id,
       payload?.playerToken,
+      payload?.gameType,
     );
     callback?.(res);
   });
@@ -190,6 +191,62 @@ io.on('connection', (socket) => {
       return;
     }
     callback?.(session.room.passTurn(session.playerId));
+  });
+
+  // --- Xì Dách (Vietnamese Blackjack) ---
+
+  socket.on('xidach:draw', (callback) => {
+    const session = roomManager.getSessionForSocket(socket.id);
+    if (!session) {
+      callback?.({ ok: false, error: 'Bạn chưa ở trong phòng nào.' });
+      return;
+    }
+    callback?.(session.room.xiDachDraw(session.playerId));
+  });
+
+  socket.on('xidach:stand', (callback) => {
+    const session = roomManager.getSessionForSocket(socket.id);
+    if (!session) {
+      callback?.({ ok: false, error: 'Bạn chưa ở trong phòng nào.' });
+      return;
+    }
+    callback?.(session.room.xiDachStand(session.playerId));
+  });
+
+  socket.on('xidach:claimNatural', (callback) => {
+    const session = roomManager.getSessionForSocket(socket.id);
+    if (!session) {
+      callback?.({ ok: false, error: 'Bạn chưa ở trong phòng nào.' });
+      return;
+    }
+    callback?.(session.room.xiDachClaimNatural(session.playerId));
+  });
+
+  socket.on('xidach:revealPlayer', (payload, callback) => {
+    const session = roomManager.getSessionForSocket(socket.id);
+    if (!session) {
+      callback?.({ ok: false, error: 'Bạn chưa ở trong phòng nào.' });
+      return;
+    }
+    callback?.(session.room.xiDachRevealPlayer(session.playerId, payload?.targetPlayerId ?? ''));
+  });
+
+  socket.on('xidach:revealAll', (callback) => {
+    const session = roomManager.getSessionForSocket(socket.id);
+    if (!session) {
+      callback?.({ ok: false, error: 'Bạn chưa ở trong phòng nào.' });
+      return;
+    }
+    callback?.(session.room.xiDachRevealAll(session.playerId));
+  });
+
+  socket.on('xidach:setDealer', (payload, callback) => {
+    const session = roomManager.getSessionForSocket(socket.id);
+    if (!session) {
+      callback?.({ ok: false, error: 'Bạn chưa ở trong phòng nào.' });
+      return;
+    }
+    callback?.(session.room.setXiDachDealer(session.playerId, payload?.targetPlayerId ?? ''));
   });
 
   // --- Realtime Chat ---

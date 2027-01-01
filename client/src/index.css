@@ -81,3 +81,18 @@
 .animate-turn-edge-flash {
   animation: turn-edge-flash 0.8s ease-out forwards;
 }
+
+@keyframes card-draw-pop {
+  0% {
+    opacity: 0;
+    transform: translateY(-16px) scale(0.88);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-card-draw {
+  animation: card-draw-pop 0.22s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}

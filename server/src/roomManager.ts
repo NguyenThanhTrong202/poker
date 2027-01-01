@@ -1,6 +1,7 @@
 import {
   type ActionAck,
   type ChatMessage,
+  type GameType,
   type RoomSessionData,
 } from '@tienlen/shared';
 import { GameRoom } from './gameRoom.js';
@@ -62,12 +63,15 @@ export class RoomManager {
     playerName: string,
     socketId: string,
     playerToken?: string,
+    gameType: GameType = 'TIEN_LEN',
   ): ActionAck<RoomSessionData> {
     this.detachSocketIfAny(socketId);
 
+    const normalizedGameType: GameType = gameType === 'XI_DACH' ? 'XI_DACH' : 'TIEN_LEN';
     const roomCode = this.generateUniqueRoomCode();
     const room = new GameRoom({
       roomCode,
+      gameType: normalizedGameType,
       onStateChange: this.onRoomStateChange,
       onRoomEmpty: (code) => this.deleteRoom(code),
       onChatMessage: this.onChatMessage,

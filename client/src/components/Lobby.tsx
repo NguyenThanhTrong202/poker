@@ -1,4 +1,5 @@
 import { type FormEvent, useState } from 'react';
+import { type GameType } from '@tienlen/shared';
 
 interface LobbyProps {
   connected: boolean;
@@ -6,7 +7,7 @@ interface LobbyProps {
   initialRoomCode?: string;
   busy: boolean;
   error: string | null;
-  onCreateRoom: (playerName: string) => void;
+  onCreateRoom: (playerName: string, gameType: GameType) => void;
   onJoinRoom: (roomCode: string, playerName: string) => void;
 }
 
@@ -20,6 +21,7 @@ export function Lobby({
   onJoinRoom,
 }: LobbyProps) {
   const [playerName, setPlayerName] = useState(initialName);
+  const [gameType, setGameType] = useState<GameType>('TIEN_LEN');
   const [roomCode, setRoomCode] = useState(initialRoomCode);
   const [localError, setLocalError] = useState<string | null>(null);
   const isInvited = initialRoomCode.length === 4;
@@ -39,7 +41,7 @@ export function Lobby({
   const handleCreate = () => {
     const name = validateName();
     if (!name) return;
-    onCreateRoom(name);
+    onCreateRoom(name, gameType);
   };
 
   const handleJoinSubmit = (e: FormEvent) => {
@@ -57,9 +59,9 @@ export function Lobby({
 
   return (
     <main className="min-h-dvh casino-felt flex flex-col items-center justify-center p-4 sm:p-6">
-      <div className="w-full max-w-md space-y-6">
+      <div className="w-full max-w-md space-y-5">
         {/* Title & Connection Badge */}
-        <header className="text-center space-y-3">
+        <header className="text-center space-y-2.5">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-black/30 border border-emerald-500/30 text-xs text-emerald-100/90">
             <span
               className={`w-2 h-2 rounded-full ${
@@ -69,15 +71,15 @@ export function Lobby({
             {connected ? 'Máy chủ sẵn sàng' : 'Đang kết nối máy chủ...'}
           </div>
           <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-amber-300 drop-shadow">
-            Tiến Lên Miền Nam
+            Sòng Bài Dân Gian
           </h1>
           <p className="text-sm text-emerald-100/75">
-            Chơi trực tuyến 2–4 người • Chuẩn luật chặt miền Nam
+            Tiến Lên Miền Nam &amp; Xì Dách • Chơi nhóm 2–4 người
           </p>
         </header>
 
         {/* Main Card */}
-        <section className="rounded-2xl bg-emerald-950/80 backdrop-blur-md border border-amber-300/25 shadow-2xl p-6 space-y-5">
+        <section className="rounded-2xl bg-emerald-950/80 backdrop-blur-md border border-amber-300/25 shadow-2xl p-5 sm:p-6 space-y-4">
           {isInvited && (
             <div className="rounded-xl bg-amber-400/15 border border-amber-300/50 px-3.5 py-2.5 text-xs sm:text-sm text-amber-100 text-center font-medium">
               🎉 Bạn được mời vào phòng{' '}
@@ -89,7 +91,7 @@ export function Lobby({
           )}
 
           {/* Player Name Input */}
-          <div className="space-y-2">
+          <div className="space-y-1.5">
             <label
               htmlFor="player-name"
               className="block text-xs font-semibold uppercase tracking-wider text-emerald-200/80"
@@ -110,6 +112,68 @@ export function Lobby({
             />
           </div>
 
+          {/* 2-Game Mode Selector */}
+          <div className="space-y-1.5">
+            <span className="block text-xs font-semibold uppercase tracking-wider text-emerald-200/80">
+              Chọn chế độ bài
+            </span>
+            <div className="grid grid-cols-2 gap-2.5" role="radiogroup" aria-label="Chọn loại bài">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={gameType === 'TIEN_LEN'}
+                onClick={() => setGameType('TIEN_LEN')}
+                className={`rounded-xl p-3 text-left border-2 transition cursor-pointer ${
+                  gameType === 'TIEN_LEN'
+                    ? 'bg-emerald-800/75 border-amber-400 shadow-[0_0_16px_rgba(251,191,36,0.28)]'
+                    : 'bg-black/30 border-emerald-700/50 hover:border-emerald-500/70'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-lg" aria-hidden="true">♠️</span>
+                  {gameType === 'TIEN_LEN' && (
+                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-400 text-emerald-950">
+                      Đã chọn
+                    </span>
+                  )}
+                </div>
+                <p className="mt-1.5 font-bold text-sm text-white leading-tight">
+                  Tiến Lên Miền Nam
+                </p>
+                <p className="mt-0.5 text-[11px] text-emerald-200/75">
+                  2–4 người • Chặt heo, tới trắng
+                </p>
+              </button>
+
+              <button
+                type="button"
+                role="radio"
+                aria-checked={gameType === 'XI_DACH'}
+                onClick={() => setGameType('XI_DACH')}
+                className={`rounded-xl p-3 text-left border-2 transition cursor-pointer ${
+                  gameType === 'XI_DACH'
+                    ? 'bg-emerald-800/75 border-amber-400 shadow-[0_0_16px_rgba(251,191,36,0.28)]'
+                    : 'bg-black/30 border-emerald-700/50 hover:border-emerald-500/70'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-lg" aria-hidden="true">🃏</span>
+                  {gameType === 'XI_DACH' && (
+                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-400 text-emerald-950">
+                      Đã chọn
+                    </span>
+                  )}
+                </div>
+                <p className="mt-1.5 font-bold text-sm text-white leading-tight">
+                  Xì Dách
+                </p>
+                <p className="mt-0.5 text-[11px] text-emerald-200/75">
+                  2–4 người • 1 Nhà Cái &amp; Nhà Con
+                </p>
+              </button>
+            </div>
+          </div>
+
           {/* Create Room CTA */}
           <button
             type="button"
@@ -117,11 +181,13 @@ export function Lobby({
             onClick={handleCreate}
             className="w-full py-3.5 rounded-xl bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 disabled:opacity-50 disabled:cursor-not-allowed text-emerald-950 font-bold text-base shadow-lg shadow-amber-950/30 transition cursor-pointer"
           >
-            {busy ? 'Đang xử lý...' : 'Tạo phòng mới'}
+            {busy
+              ? 'Đang xử lý...'
+              : `Tạo phòng ${gameType === 'XI_DACH' ? 'Xì Dách' : 'Tiến Lên'}`}
           </button>
 
           {/* Divider */}
-          <div className="relative flex items-center py-1">
+          <div className="relative flex items-center py-0.5">
             <div className="flex-grow border-t border-emerald-700/60" />
             <span className="mx-3 text-xs uppercase tracking-wider text-emerald-300/60">
               hoặc vào phòng có sẵn
@@ -167,13 +233,13 @@ export function Lobby({
           )}
         </section>
 
-        {/* Quick Rules Footer */}
+        {/* Quick Features Footer */}
         <footer className="grid grid-cols-2 gap-2 text-[11px] text-emerald-100/65 text-center">
           <div className="rounded-xl bg-black/20 border border-emerald-800/50 px-3 py-2">
-            3♠ đi trước ván đầu • 25 giây/lượt
+            Voice Chat WebRTC &amp; Khung Chat
           </div>
           <div className="rounded-xl bg-black/20 border border-emerald-800/50 px-3 py-2">
-            4 đôi thông chặt không cần vòng
+            Vào xem tối đa 4 người • 25s/lượt
           </div>
         </footer>
       </div>

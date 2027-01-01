@@ -20,6 +20,11 @@
       "development": "./engine.ts",
       "types": "./engine.ts",
       "default": "./dist/engine.js"
+    },
+    "./xidach": {
+      "development": "./xidach.ts",
+      "types": "./xidach.ts",
+      "default": "./dist/xidach.js"
     }
   },
   "scripts": {

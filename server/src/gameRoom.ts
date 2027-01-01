@@ -5,12 +5,18 @@ import {
   type ChatMessage,
   type Combo,
   type GamePhase,
+  type GameType,
   type InstantWinInfo,
   type PublicPlayerView,
   type RoomStatePayload,
   type RoundResultEntry,
   type SpecialBannerType,
   type SpecialEventBanner,
+  type XiDachOutcome,
+  type XiDachSeatStatus,
+  type XiDachSeatView,
+  type XiDachStage,
+  type XiDachTableState,
   CHAT_MAX_LENGTH,
   CHAT_RATE_LIMIT_MS,
   COMBO_LABELS,
@@ -21,16 +27,22 @@ import {
   RANK_3,
   SUIT_SPADES,
   TURN_DURATION_MS,
+  XIDACH_CATEGORY_LABELS,
+  XIDACH_MAX_CARDS,
   canBeat,
   canChopOutOfRound,
   checkInstantWin,
   classifyCombo,
+  compareXiDachHands,
+  createDeck,
   dealCards,
   evaluateHandPenalties,
+  evaluateXiDachHand,
   formatCard,
   getRankLabel,
   isChopMove,
   makeCard,
+  shuffleDeck,
   sortCards,
 } from '@tienlen/shared';
 
@@ -52,13 +64,22 @@ export interface ServerPlayer {
   leftIntentionally: boolean;
   micOn: boolean;
   lastChatAt: number;
+  points: number;
   finishedRank: number | null;
   cardsPlayedCount: number;
   disconnectTimer: ReturnType<typeof setTimeout> | null;
 }
 
+interface XiDachInternalSeat {
+  status: XiDachSeatStatus;
+  outcome: XiDachOutcome | null;
+  scoreDelta: number | null;
+  outcomeReason: string | null;
+}
+
 export interface GameRoomOptions {
   roomCode: string;
+  gameType?: GameType;
   onStateChange: (room: GameRoom) => void;
   onRoomEmpty: (roomCode: string) => void;
   onChatMessage?: (room: GameRoom, message: ChatMessage) => void;
@@ -70,10 +91,12 @@ export interface GameRoomOptions {
 
 export class GameRoom {
   readonly roomCode: string;
+  readonly gameType: GameType;
   readonly players: ServerPlayer[] = [];
 
   phase: GamePhase = 'WAITING';
   hostId: string | null = null;
+  dealerId: string | null = null;
   roundNumber = 0;
   previousWinnerId: string | null = null;
 
@@ -89,6 +112,12 @@ export class GameRoom {
   instantWin: InstantWinInfo | null = null;
   roundResults: RoundResultEntry[] | null = null;
 
+  // Xì Dách state (active only when gameType === 'XI_DACH')
+  private xiDachDeck: CardId[] = [];
+  private xiDachStage: XiDachStage = 'PLAYERS_TURN';
+  private xiDachSeats = new Map<string, XiDachInternalSeat>();
+  private dealerRoundDelta = 0;
+
   private finishOrder: string[] = [];
   private turnTimer: ReturnType<typeof setTimeout> | null = null;
   private emptyRoomTimer: ReturnType<typeof setTimeout> | null = null;
@@ -103,6 +132,7 @@ export class GameRoom {
 
   constructor(options: GameRoomOptions) {
     this.roomCode = options.roomCode;
+    this.gameType = options.gameType ?? 'TIEN_LEN';
     this.onStateChange = options.onStateChange;
     this.onRoomEmpty = options.onRoomEmpty;
     this.onChatMessage = options.onChatMessage;
@@ -173,6 +203,7 @@ export class GameRoom {
       leftIntentionally: false,
       micOn: false,
       lastChatAt: 0,
+      points: 0,
       finishedRank: null,
       cardsPlayedCount: 0,
       disconnectTimer: null,
@@ -184,6 +215,9 @@ export class GameRoom {
     if (isFirst || !this.hostId) {
       this.hostId = player.id;
       player.ready = true;
+    }
+    if (this.gameType === 'XI_DACH' && !this.dealerId) {
+      this.dealerId = this.hostId;
     }
 
     this.lastAction = isSpectating
@@ -406,6 +440,11 @@ export class GameRoom {
   }
 
   private beginRound(): void {
+    if (this.gameType === 'XI_DACH') {
+      this.beginXiDachRound();
+      return;
+    }
+
     this.clearTurnTimer();
     this.roundNumber += 1;
     this.phase = 'PLAYING';
@@ -534,9 +573,12 @@ export class GameRoom {
     this.emitState();
   }
 
-  // --- Gameplay actions (server-authoritative) ---
+  // --- Gameplay actions (Tiến Lên Miền Nam, server-authoritative) ---
 
   playCards(playerId: string, cards: readonly CardId[], isAuto = false): ActionAck {
+    if (this.gameType !== 'TIEN_LEN') {
+      return { ok: false, error: 'Phòng này đang chơi Xì Dách.' };
+    }
     if (this.phase !== 'PLAYING') {
       return { ok: false, error: 'Ván đấu chưa bắt đầu hoặc đã kết thúc.' };
     }
@@ -671,6 +713,9 @@ export class GameRoom {
   }
 
   passTurn(playerId: string, isAuto = false): ActionAck {
+    if (this.gameType !== 'TIEN_LEN') {
+      return { ok: false, error: 'Phòng này đang chơi Xì Dách.' };
+    }
     if (this.phase !== 'PLAYING') {
       return { ok: false, error: 'Ván đấu chưa bắt đầu hoặc đã kết thúc.' };
     }
@@ -829,6 +874,505 @@ export class GameRoom {
     this.emitState();
   }
 
+  // --- Xì Dách (Vietnamese Blackjack) game loop ---
+
+  setXiDachDealer(requesterId: string, targetPlayerId: string): ActionAck {
+    if (this.gameType !== 'XI_DACH') {
+      return { ok: false, error: 'Chỉ áp dụng cho chế độ Xì Dách.' };
+    }
+    if (this.phase === 'PLAYING') {
+      return { ok: false, error: 'Chỉ có thể đổi Nhà Cái giữa các ván.' };
+    }
+    if (requesterId !== this.hostId) {
+      return { ok: false, error: 'Chỉ chủ phòng mới có thể đổi Nhà Cái.' };
+    }
+    const target = this.findPlayerById(targetPlayerId);
+    if (!target) {
+      return { ok: false, error: 'Không tìm thấy người chơi này trong phòng.' };
+    }
+    this.dealerId = target.id;
+    this.lastAction = `${target.name} đã trở thành Nhà Cái.`;
+    this.emitState();
+    return { ok: true };
+  }
+
+  private ensureValidDealer(): ServerPlayer {
+    let dealer = this.dealerId ? this.findPlayerById(this.dealerId) : undefined;
+    if (!dealer) {
+      dealer = (this.hostId ? this.findPlayerById(this.hostId) : undefined) ?? this.players[0]!;
+      this.dealerId = dealer.id;
+    }
+    return dealer;
+  }
+
+  private beginXiDachRound(): void {
+    this.clearTurnTimer();
+    this.roundNumber += 1;
+    this.phase = 'PLAYING';
+    this.lastCombo = null;
+    this.lastPlayedBy = null;
+    this.mustIncludeCard = null;
+    this.chopNotice = null;
+    this.specialEvent = null;
+    this.instantWin = null;
+    this.roundResults = null;
+    this.finishOrder = [];
+    this.dealerRoundDelta = 0;
+
+    const dealer = this.ensureValidDealer();
+    this.xiDachDeck = shuffleDeck(createDeck(), this.rng);
+    this.xiDachSeats.clear();
+
+    // Deal 2 cards to every player in the room (spectators join automatically)
+    for (const player of this.players) {
+      player.isSpectating = false;
+      player.passed = false;
+      player.finishedRank = null;
+      player.cardsPlayedCount = 0;
+      const c1 = this.xiDachDeck.shift();
+      const c2 = this.xiDachDeck.shift();
+      player.hand = [c1!, c2!];
+      this.xiDachSeats.set(player.id, {
+        status: 'WAITING',
+        outcome: null,
+        scoreDelta: null,
+        outcomeReason: null,
+      });
+    }
+
+    // Check immediate natural for Nhà Cái (Xì Bàng / Xì Dách)
+    const dealerEval = evaluateXiDachHand(dealer.hand);
+    if (dealerEval.isNatural) {
+      for (const player of this.players) {
+        if (player.id === dealer.id) continue;
+        this.settleSingleXiDachPlayer(player, dealer);
+      }
+      const bannerType: SpecialBannerType =
+        dealerEval.category === 'XI_BANG' ? 'XI_BANG' : 'XI_DACH';
+      const title = dealerEval.category === 'XI_BANG' ? 'XÌ BÀNG!' : 'XÌ DÁCH!';
+      this.specialEvent = this.createSpecialEvent(
+        bannerType,
+        title,
+        `Nhà Cái ${dealer.name} tới ${XIDACH_CATEGORY_LABELS[dealerEval.category]} ngay 2 lá đầu!`,
+      );
+      this.concludeXiDachRound(
+        `🎉 Nhà Cái ${dealer.name} có ${XIDACH_CATEGORY_LABELS[dealerEval.category]} — khui bài toàn bàn!`,
+      );
+      return;
+    }
+
+    // Otherwise start PLAYERS_TURN with first Nhà Con clockwise after Nhà Cái
+    this.xiDachStage = 'PLAYERS_TURN';
+    const firstPlayer = this.findNextXiDachWaitingPlayer(
+      this.players.findIndex((p) => p.id === dealer.id),
+    );
+    if (!firstPlayer) {
+      this.enterXiDachDealerTurn();
+      return;
+    }
+
+    this.xiDachSeats.get(firstPlayer.id)!.status = 'PLAYING';
+    this.currentTurnPlayerId = firstPlayer.id;
+    this.lastAction = `Ván ${this.roundNumber} Xì Dách bắt đầu! Lượt của ${firstPlayer.name}.`;
+    this.startTurnTimer();
+    this.emitState();
+  }
+
+  private settleSingleXiDachPlayer(player: ServerPlayer, dealer: ServerPlayer): void {
+    const seat = this.xiDachSeats.get(player.id);
+    if (!seat || seat.status === 'REVEALED') return;
+
+    const comparison = compareXiDachHands(player.hand, dealer.hand);
+    player.points += comparison.playerDelta;
+    dealer.points -= comparison.playerDelta;
+    this.dealerRoundDelta -= comparison.playerDelta;
+
+    seat.status = 'REVEALED';
+    seat.outcome = comparison.outcome;
+    seat.scoreDelta = comparison.playerDelta;
+    seat.outcomeReason = comparison.reason;
+  }
+
+  private findNextXiDachWaitingPlayer(fromIndex: number): ServerPlayer | null {
+    const n = this.players.length;
+    for (let offset = 1; offset <= n; offset++) {
+      const candidate = this.players[(fromIndex + offset) % n]!;
+      if (candidate.isSpectating || candidate.id === this.dealerId) continue;
+      const seat = this.xiDachSeats.get(candidate.id);
+      if (seat && seat.status === 'WAITING') {
+        return candidate;
+      }
+    }
+    return null;
+  }
+
+  private hasUnrevealedXiDachPlayers(): boolean {
+    for (const player of this.players) {
+      if (player.isSpectating || player.id === this.dealerId) continue;
+      const seat = this.xiDachSeats.get(player.id);
+      if (seat && seat.status !== 'REVEALED') {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private advanceXiDachTurn(fromIndex: number): void {
+    if (!this.hasUnrevealedXiDachPlayers()) {
+      this.concludeXiDachRound();
+      return;
+    }
+
+    const nextPlayer = this.findNextXiDachWaitingPlayer(fromIndex);
+    if (nextPlayer) {
+      this.xiDachSeats.get(nextPlayer.id)!.status = 'PLAYING';
+      this.currentTurnPlayerId = nextPlayer.id;
+      this.startTurnTimer();
+      this.emitState();
+      return;
+    }
+
+    this.enterXiDachDealerTurn();
+  }
+
+  private enterXiDachDealerTurn(): void {
+    const dealer = this.ensureValidDealer();
+    this.xiDachStage = 'DEALER_TURN';
+    this.currentTurnPlayerId = dealer.id;
+    const dealerSeat = this.xiDachSeats.get(dealer.id);
+    if (dealerSeat) {
+      dealerSeat.status = 'PLAYING';
+    }
+    this.lastAction = `Tất cả Nhà Con đã xong — tới lượt Nhà Cái ${dealer.name}.`;
+    this.startTurnTimer();
+    this.emitState();
+  }
+
+  private concludeXiDachRound(customAction?: string): void {
+    this.clearTurnTimer();
+    this.xiDachStage = 'SETTLED';
+    this.phase = 'FINISHED';
+    this.currentTurnPlayerId = null;
+
+    const dealer = this.ensureValidDealer();
+    const dealerSeat = this.xiDachSeats.get(dealer.id);
+    if (dealerSeat) {
+      dealerSeat.status = 'REVEALED';
+      dealerSeat.scoreDelta = this.dealerRoundDelta;
+      dealerSeat.outcome =
+        this.dealerRoundDelta > 0
+          ? 'DEALER_WIN'
+          : this.dealerRoundDelta < 0
+            ? 'PLAYER_WIN'
+            : 'DRAW';
+      dealerSeat.outcomeReason =
+        this.dealerRoundDelta > 0
+          ? `Nhà Cái lãi +${this.dealerRoundDelta} điểm`
+          : this.dealerRoundDelta < 0
+            ? `Nhà Cái lỗ ${this.dealerRoundDelta} điểm`
+            : 'Nhà Cái hòa vốn (0 điểm)';
+    }
+
+    this.lastAction =
+      customAction ?? `Ván ${this.roundNumber} Xì Dách đã chốt kết quả!`;
+    this.emitState();
+  }
+
+  xiDachClaimNatural(playerId: string, isAuto = false): ActionAck {
+    if (this.gameType !== 'XI_DACH') {
+      return { ok: false, error: 'Chỉ áp dụng cho chế độ Xì Dách.' };
+    }
+    if (this.phase !== 'PLAYING' || this.xiDachStage !== 'PLAYERS_TURN') {
+      return { ok: false, error: 'Không thể khui bài lúc này.' };
+    }
+
+    const actorIndex = this.players.findIndex((p) => p.id === playerId);
+    if (actorIndex === -1) {
+      return { ok: false, error: 'Người chơi không ở trong phòng.' };
+    }
+    const player = this.players[actorIndex]!;
+    if (player.isSpectating || player.id === this.dealerId) {
+      return { ok: false, error: 'Chỉ Nhà Con mới có thể khui Xì Dách / Xì Bàng.' };
+    }
+    const seat = this.xiDachSeats.get(player.id);
+    if (!seat || seat.status === 'REVEALED') {
+      return { ok: false, error: 'Bài của bạn đã được mở.' };
+    }
+
+    const ev = evaluateXiDachHand(player.hand);
+    if (!ev.isNatural) {
+      return { ok: false, error: 'Bạn không có Xì Bàng hoặc Xì Dách để khui ngay.' };
+    }
+
+    const dealer = this.ensureValidDealer();
+    this.settleSingleXiDachPlayer(player, dealer);
+
+    const bannerType: SpecialBannerType = ev.category === 'XI_BANG' ? 'XI_BANG' : 'XI_DACH';
+    const title = ev.category === 'XI_BANG' ? 'XÌ BÀNG!' : 'XÌ DÁCH!';
+    this.specialEvent = this.createSpecialEvent(
+      bannerType,
+      title,
+      `${player.name} khui ${XIDACH_CATEGORY_LABELS[ev.category]} thắng ngay (+2 điểm)!`,
+    );
+    this.lastAction = isAuto
+      ? `🎉 ${player.name} tự động khui ${XIDACH_CATEGORY_LABELS[ev.category]} (+2 điểm)!`
+      : `🎉 ${player.name} khui ngay ${XIDACH_CATEGORY_LABELS[ev.category]} (+2 điểm)!`;
+
+    if (!this.hasUnrevealedXiDachPlayers()) {
+      this.concludeXiDachRound();
+      return { ok: true };
+    }
+
+    if (this.currentTurnPlayerId === player.id) {
+      this.advanceXiDachTurn(actorIndex);
+    } else {
+      this.emitState();
+    }
+    return { ok: true };
+  }
+
+  xiDachDraw(playerId: string, isAuto = false): ActionAck {
+    if (this.gameType !== 'XI_DACH') {
+      return { ok: false, error: 'Chỉ áp dụng cho chế độ Xì Dách.' };
+    }
+    if (this.phase !== 'PLAYING') {
+      return { ok: false, error: 'Ván đấu chưa bắt đầu hoặc đã kết thúc.' };
+    }
+    if (this.currentTurnPlayerId !== playerId) {
+      return { ok: false, error: 'Chưa tới lượt của bạn.' };
+    }
+
+    const actorIndex = this.players.findIndex((p) => p.id === playerId);
+    if (actorIndex === -1) {
+      return { ok: false, error: 'Người chơi không ở trong phòng.' };
+    }
+    const player = this.players[actorIndex]!;
+    if (player.isSpectating) {
+      return { ok: false, error: 'Bạn đang xem ván này.' };
+    }
+    if (player.hand.length >= XIDACH_MAX_CARDS) {
+      return { ok: false, error: 'Đã rút tối đa 5 lá bài.' };
+    }
+
+    const prevEval = evaluateXiDachHand(player.hand);
+    if (prevEval.isBust) {
+      return { ok: false, error: 'Bài đã Quắc, không thể rút thêm.' };
+    }
+
+    const drawn = this.xiDachDeck.shift();
+    if (drawn === undefined) {
+      return { ok: false, error: 'Bộ bài đã hết lá để rút.' };
+    }
+
+    player.hand.push(drawn);
+    const nextEval = evaluateXiDachHand(player.hand);
+    this.specialEvent = null;
+
+    if (player.id === this.dealerId) {
+      this.lastAction = isAuto
+        ? `⏱ Nhà Cái ${player.name} hết giờ (< 15 điểm) — tự rút 1 lá (${player.hand.length} lá).`
+        : `Nhà Cái ${player.name} rút thêm 1 lá (${player.hand.length} lá).`;
+
+      if (nextEval.isBust || nextEval.isNguLinh || player.hand.length >= XIDACH_MAX_CARDS) {
+        if (nextEval.isNguLinh) {
+          this.specialEvent = this.createSpecialEvent(
+            'NGU_LINH',
+            'NGŨ LINH!',
+            `Nhà Cái ${player.name} đạt Ngũ Linh (${nextEval.score} điểm)!`,
+          );
+        }
+        // Dealer hit Bust or 5 cards -> settle all remaining unrevealed Nhà Con immediately
+        for (const p of this.players) {
+          if (p.isSpectating || p.id === player.id) continue;
+          this.settleSingleXiDachPlayer(p, player);
+        }
+        this.concludeXiDachRound(
+          nextEval.isNguLinh
+            ? `🔥 Nhà Cái ${player.name} đạt Ngũ Linh (${nextEval.score} điểm) — chốt ván!`
+            : `Nhà Cái ${player.name} Quắc (${nextEval.score} điểm) — chốt ván!`,
+        );
+        return { ok: true };
+      }
+
+      this.startTurnTimer();
+      this.emitState();
+      return { ok: true };
+    }
+
+    // Nhà Con drew a card
+    this.lastAction = isAuto
+      ? `⏱ ${player.name} hết giờ (< 16 điểm) — tự rút 1 lá (${player.hand.length} lá).`
+      : `${player.name} rút thêm 1 lá (${player.hand.length} lá).`;
+
+    if (nextEval.isBust || nextEval.isNguLinh || player.hand.length >= XIDACH_MAX_CARDS) {
+      // Mask Bust / Ngũ Linh as DONE until Nhà Cái checks!
+      this.xiDachSeats.get(player.id)!.status = 'DONE';
+      this.advanceXiDachTurn(actorIndex);
+      return { ok: true };
+    }
+
+    this.startTurnTimer();
+    this.emitState();
+    return { ok: true };
+  }
+
+  xiDachStand(playerId: string, isAuto = false): ActionAck {
+    if (this.gameType !== 'XI_DACH') {
+      return { ok: false, error: 'Chỉ áp dụng cho chế độ Xì Dách.' };
+    }
+    if (this.phase !== 'PLAYING' || this.xiDachStage !== 'PLAYERS_TURN') {
+      return { ok: false, error: 'Không phải lượt Nhà Con dằn bài.' };
+    }
+    if (this.currentTurnPlayerId !== playerId) {
+      return { ok: false, error: 'Chưa tới lượt của bạn.' };
+    }
+
+    const actorIndex = this.players.findIndex((p) => p.id === playerId);
+    if (actorIndex === -1) {
+      return { ok: false, error: 'Người chơi không ở trong phòng.' };
+    }
+    const player = this.players[actorIndex]!;
+    if (player.id === this.dealerId || player.isSpectating) {
+      return { ok: false, error: 'Chỉ Nhà Con mới có thể bấm Dằn.' };
+    }
+
+    const ev = evaluateXiDachHand(player.hand);
+    if (!ev.canPlayerStand) {
+      return { ok: false, error: 'Bạn cần đạt ít nhất 16 điểm mới được Dằn.' };
+    }
+
+    this.specialEvent = null;
+    this.xiDachSeats.get(player.id)!.status = 'DONE';
+    this.lastAction = isAuto
+      ? `⏱ ${player.name} hết giờ — tự động Dằn (${player.hand.length} lá).`
+      : `${player.name} đã Dằn (${player.hand.length} lá).`;
+
+    this.advanceXiDachTurn(actorIndex);
+    return { ok: true };
+  }
+
+  xiDachRevealPlayer(requesterId: string, targetPlayerId: string): ActionAck {
+    if (this.gameType !== 'XI_DACH') {
+      return { ok: false, error: 'Chỉ áp dụng cho chế độ Xì Dách.' };
+    }
+    if (this.phase !== 'PLAYING' || this.xiDachStage !== 'DEALER_TURN') {
+      return { ok: false, error: 'Chưa tới lượt Nhà Cái xét bài.' };
+    }
+    if (requesterId !== this.dealerId) {
+      return { ok: false, error: 'Chỉ Nhà Cái mới có thể xét bài.' };
+    }
+
+    const dealer = this.ensureValidDealer();
+    const dealerEval = evaluateXiDachHand(dealer.hand);
+    if (!dealerEval.canDealerCheck) {
+      return { ok: false, error: 'Nhà Cái cần đạt tối thiểu 15 điểm mới được xét bài.' };
+    }
+
+    const target = this.findPlayerById(targetPlayerId);
+    if (!target || target.isSpectating || target.id === dealer.id) {
+      return { ok: false, error: 'Không thể xét người chơi này.' };
+    }
+    const seat = this.xiDachSeats.get(target.id);
+    if (!seat || seat.status === 'REVEALED') {
+      return { ok: false, error: 'Bài của người chơi này đã được xét.' };
+    }
+
+    this.settleSingleXiDachPlayer(target, dealer);
+    const targetEval = evaluateXiDachHand(target.hand);
+    if (targetEval.isNguLinh) {
+      this.specialEvent = this.createSpecialEvent(
+        'NGU_LINH',
+        'NGŨ LINH!',
+        `${target.name} mở bài Ngũ Linh (${targetEval.score} điểm)!`,
+      );
+    } else if (targetEval.isNatural) {
+      const bannerType: SpecialBannerType =
+        targetEval.category === 'XI_BANG' ? 'XI_BANG' : 'XI_DACH';
+      this.specialEvent = this.createSpecialEvent(
+        bannerType,
+        targetEval.category === 'XI_BANG' ? 'XÌ BÀNG!' : 'XÌ DÁCH!',
+        `${target.name} mở ${XIDACH_CATEGORY_LABELS[targetEval.category]}!`,
+      );
+    } else {
+      this.specialEvent = null;
+    }
+
+    this.lastAction = `Nhà Cái ${dealer.name} xét bài ${target.name}: ${seat.outcomeReason ?? ''}.`;
+
+    if (!this.hasUnrevealedXiDachPlayers()) {
+      this.concludeXiDachRound();
+      return { ok: true };
+    }
+
+    this.startTurnTimer();
+    this.emitState();
+    return { ok: true };
+  }
+
+  xiDachRevealAll(requesterId: string, isAuto = false): ActionAck {
+    if (this.gameType !== 'XI_DACH') {
+      return { ok: false, error: 'Chỉ áp dụng cho chế độ Xì Dách.' };
+    }
+    if (this.phase !== 'PLAYING' || this.xiDachStage !== 'DEALER_TURN') {
+      return { ok: false, error: 'Chưa tới lượt Nhà Cái xét bài.' };
+    }
+    if (requesterId !== this.dealerId) {
+      return { ok: false, error: 'Chỉ Nhà Cái mới có thể xét tất cả.' };
+    }
+
+    const dealer = this.ensureValidDealer();
+    const dealerEval = evaluateXiDachHand(dealer.hand);
+    if (!dealerEval.canDealerCheck) {
+      return { ok: false, error: 'Nhà Cái cần đạt tối thiểu 15 điểm mới được xét tất cả.' };
+    }
+
+    this.specialEvent = null;
+    for (const player of this.players) {
+      if (player.isSpectating || player.id === dealer.id) continue;
+      const seat = this.xiDachSeats.get(player.id);
+      if (seat && seat.status !== 'REVEALED') {
+        this.settleSingleXiDachPlayer(player, dealer);
+        const targetEval = evaluateXiDachHand(player.hand);
+        if (targetEval.isNguLinh && !this.specialEvent) {
+          this.specialEvent = this.createSpecialEvent(
+            'NGU_LINH',
+            'NGŨ LINH!',
+            `${player.name} mở bài Ngũ Linh (${targetEval.score} điểm)!`,
+          );
+        }
+      }
+    }
+
+    this.concludeXiDachRound(
+      isAuto
+        ? `⏱ Nhà Cái ${dealer.name} hết giờ — tự động xét tất cả bài!`
+        : `Nhà Cái ${dealer.name} xét tất cả — chốt kết quả ván ${this.roundNumber}!`,
+    );
+    return { ok: true };
+  }
+
+  private handleXiDachTurnTimeout(player: ServerPlayer): void {
+    const ev = evaluateXiDachHand(player.hand);
+    if (this.xiDachStage === 'PLAYERS_TURN') {
+      if (ev.isNatural) {
+        this.xiDachClaimNatural(player.id, true);
+      } else if (!ev.canPlayerStand && player.hand.length < XIDACH_MAX_CARDS && !ev.isBust) {
+        this.xiDachDraw(player.id, true);
+      } else {
+        this.xiDachStand(player.id, true);
+      }
+      return;
+    }
+
+    if (this.xiDachStage === 'DEALER_TURN') {
+      if (!ev.canDealerCheck && player.hand.length < XIDACH_MAX_CARDS && !ev.isBust) {
+        this.xiDachDraw(player.id, true);
+      } else {
+        this.xiDachRevealAll(player.id, true);
+      }
+    }
+  }
+
   // --- Turn timer (25s countdown) ---
 
   private startTurnTimer(): void {
@@ -856,6 +1400,11 @@ export class GameRoom {
     }
     const player = this.findPlayerById(this.currentTurnPlayerId);
     if (!player) {
+      return;
+    }
+
+    if (this.gameType === 'XI_DACH') {
+      this.handleXiDachTurnTimeout(player);
       return;
     }
 
@@ -889,6 +1438,7 @@ export class GameRoom {
       isHost: p.id === this.hostId,
       isSpectating: p.isSpectating,
       micOn: p.micOn,
+      points: p.points,
       finishedRank: p.finishedRank,
       rankLabel:
         p.finishedRank !== null ? getRankLabel(p.finishedRank, activeRoundCount) : null,
@@ -898,8 +1448,46 @@ export class GameRoom {
       ? this.findPlayerById(this.lastPlayedBy)?.name ?? null
       : null;
 
+    let xiDachState: XiDachTableState | null = null;
+    if (this.gameType === 'XI_DACH') {
+      const seatsRecord: Record<string, XiDachSeatView> = {};
+      for (const p of this.players) {
+        const seat = this.xiDachSeats.get(p.id);
+        const isDealer = p.id === this.dealerId;
+        const status: XiDachSeatStatus = seat?.status ?? 'WAITING';
+        // STRICT STATE MASKING: only reveal cards/scores when REVEALED or FINISHED
+        const revealPublicly =
+          !p.isSpectating &&
+          p.hand.length > 0 &&
+          (this.phase === 'FINISHED' || status === 'REVEALED');
+
+        seatsRecord[p.id] = {
+          playerId: p.id,
+          isDealer,
+          status,
+          revealedCards: revealPublicly ? [...p.hand] : null,
+          revealedEval: revealPublicly ? evaluateXiDachHand(p.hand) : null,
+          outcome: revealPublicly ? (seat?.outcome ?? null) : null,
+          scoreDelta: revealPublicly ? (seat?.scoreDelta ?? null) : null,
+          outcomeReason: revealPublicly ? (seat?.outcomeReason ?? null) : null,
+        };
+      }
+
+      xiDachState = {
+        dealerId: this.dealerId,
+        stage: this.xiDachStage,
+        deckRemaining: this.xiDachDeck.length,
+        myEval:
+          viewer && !viewer.isSpectating && viewer.hand.length > 0
+            ? evaluateXiDachHand(viewer.hand)
+            : null,
+        seats: seatsRecord,
+      };
+    }
+
     return {
       roomCode: this.roomCode,
+      gameType: this.gameType,
       phase: this.phase,
       roundNumber: this.roundNumber,
       myPlayerId: playerId,
@@ -919,6 +1507,7 @@ export class GameRoom {
       specialEvent: this.specialEvent,
       instantWin: this.instantWin,
       roundResults: this.phase === 'FINISHED' ? this.roundResults : null,
+      xiDach: xiDachState,
     };
   }
 
@@ -955,15 +1544,20 @@ export class GameRoom {
   }
 
   private reassignHostIfNeeded(): void {
-    if (this.hostId && this.players.some((p) => p.id === this.hostId)) {
-      return;
+    if (!this.hostId || !this.players.some((p) => p.id === this.hostId)) {
+      const nextHost = this.players.find((p) => p.connected) ?? this.players[0];
+      if (nextHost) {
+        this.hostId = nextHost.id;
+        nextHost.ready = true;
+      } else {
+        this.hostId = null;
+      }
     }
-    const nextHost = this.players.find((p) => p.connected) ?? this.players[0];
-    if (nextHost) {
-      this.hostId = nextHost.id;
-      nextHost.ready = true;
-    } else {
-      this.hostId = null;
+    if (
+      this.gameType === 'XI_DACH' &&
+      (!this.dealerId || !this.players.some((p) => p.id === this.dealerId))
+    ) {
+      this.dealerId = this.hostId;
     }
   }
 

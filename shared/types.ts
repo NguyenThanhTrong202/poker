@@ -159,7 +159,59 @@ export interface RtcIceCandidatePayload {
 
 // --- Multiplayer / Socket.IO shared contracts ---
 
+export type GameType = 'TIEN_LEN' | 'XI_DACH';
+
 export type GamePhase = 'WAITING' | 'PLAYING' | 'FINISHED';
+
+export type XiDachHandCategory = 'XI_BANG' | 'XI_DACH' | 'NGU_LINH' | 'NORMAL' | 'BUST';
+
+export interface XiDachEvaluation {
+  score: number;
+  category: XiDachHandCategory;
+  label: string;
+  canPlayerStand: boolean;
+  canDealerCheck: boolean;
+  isNatural: boolean;
+  isBust: boolean;
+  isNguLinh: boolean;
+}
+
+export type XiDachOutcome = 'PLAYER_WIN' | 'DEALER_WIN' | 'DRAW';
+
+export interface XiDachCompareResult {
+  outcome: XiDachOutcome;
+  /** Points delta for the player (Nhà Con): +2, +1, 0, -1, -2. Dealer gets -playerDelta. */
+  playerDelta: number;
+  reason: string;
+}
+
+export type XiDachStage = 'PLAYERS_TURN' | 'DEALER_TURN' | 'SETTLED';
+
+/**
+ * Masked status for non-revealed Nhà Con seats:
+ * 'DONE' hides whether the player Stood, Busted, or hit Ngũ Linh until revealed.
+ */
+export type XiDachSeatStatus = 'WAITING' | 'PLAYING' | 'DONE' | 'REVEALED';
+
+export interface XiDachSeatView {
+  playerId: string;
+  isDealer: boolean;
+  status: XiDachSeatStatus;
+  /** Only populated once revealed or when the round ends (strict State Masking) */
+  revealedCards: CardId[] | null;
+  revealedEval: XiDachEvaluation | null;
+  outcome: XiDachOutcome | null;
+  scoreDelta: number | null;
+  outcomeReason: string | null;
+}
+
+export interface XiDachTableState {
+  dealerId: string | null;
+  stage: XiDachStage;
+  deckRemaining: number;
+  myEval: XiDachEvaluation | null;
+  seats: Record<string, XiDachSeatView>;
+}
 
 export interface PublicPlayerView {
   id: string;
@@ -172,6 +224,8 @@ export interface PublicPlayerView {
   isHost: boolean;
   isSpectating: boolean;
   micOn: boolean;
+  /** Cumulative fun score across rounds (used in Xì Dách) */
+  points: number;
   finishedRank: number | null;
   rankLabel: string | null;
 }
@@ -191,7 +245,13 @@ export interface InstantWinInfo {
   type: InstantWinType;
 }
 
-export type SpecialBannerType = 'CHOP_TWO' | 'INSTANT_WIN' | 'STEAL_ROUND';
+export type SpecialBannerType =
+  | 'CHOP_TWO'
+  | 'INSTANT_WIN'
+  | 'STEAL_ROUND'
+  | 'XI_BANG'
+  | 'XI_DACH'
+  | 'NGU_LINH';
 
 export interface SpecialEventBanner {
   id: string;
@@ -209,6 +269,7 @@ export interface SpecialEventBanner {
  */
 export interface RoomStatePayload {
   roomCode: string;
+  gameType: GameType;
   phase: GamePhase;
   roundNumber: number;
   myPlayerId: string;
@@ -227,6 +288,7 @@ export interface RoomStatePayload {
   specialEvent: SpecialEventBanner | null;
   instantWin: InstantWinInfo | null;
   roundResults: RoundResultEntry[] | null;
+  xiDach: XiDachTableState | null;
 }
 
 export interface ActionAck<T = undefined> {
@@ -244,7 +306,7 @@ export interface RoomSessionData {
 export interface ClientToServerEvents {
   ping: (callback?: (payload: { serverTime: number }) => void) => void;
   'room:create': (
-    payload: { playerName: string; playerToken?: string },
+    payload: { playerName: string; playerToken?: string; gameType?: GameType },
     callback?: (res: ActionAck<RoomSessionData>) => void,
   ) => void;
   'room:join': (
@@ -264,6 +326,19 @@ export interface ClientToServerEvents {
     callback?: (res: ActionAck) => void,
   ) => void;
   'game:pass': (callback?: (res: ActionAck) => void) => void;
+  // Xì Dách actions
+  'xidach:draw': (callback?: (res: ActionAck) => void) => void;
+  'xidach:stand': (callback?: (res: ActionAck) => void) => void;
+  'xidach:claimNatural': (callback?: (res: ActionAck) => void) => void;
+  'xidach:revealPlayer': (
+    payload: { targetPlayerId: string },
+    callback?: (res: ActionAck) => void,
+  ) => void;
+  'xidach:revealAll': (callback?: (res: ActionAck) => void) => void;
+  'xidach:setDealer': (
+    payload: { targetPlayerId: string },
+    callback?: (res: ActionAck) => void,
+  ) => void;
   // Chat
   'chat:send': (
     payload: { text: string },

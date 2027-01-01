@@ -4,11 +4,13 @@ import {
   type CardId,
   type ChatMessage,
   type ClientToServerEvents,
+  type GameType,
   type RoomStatePayload,
   type ServerToClientEvents,
 } from '@tienlen/shared';
 import { GameTable } from './components/GameTable';
 import { Lobby } from './components/Lobby';
+import { XiDachTable } from './components/XiDachTable';
 import {
   clearStoredSession,
   getOrCreatePlayerToken,
@@ -307,7 +309,7 @@ export default function App() {
     connectedPeerIds,
   });
 
-  const handleCreateRoom = (playerName: string) => {
+  const handleCreateRoom = (playerName: string, gameType: GameType) => {
     const socket = socketRef.current;
     if (!socket) return;
     setBusy(true);
@@ -315,7 +317,7 @@ export default function App() {
     clearAllChatState();
     const playerToken = getOrCreatePlayerToken();
 
-    socket.emit('room:create', { playerName, playerToken }, (res) => {
+    socket.emit('room:create', { playerName, playerToken, gameType }, (res) => {
       setBusy(false);
       if (!res.ok || !res.data) {
         setLobbyError(res.error ?? 'Không thể tạo phòng.');
@@ -396,6 +398,43 @@ export default function App() {
     });
   };
 
+  // Xì Dách actions
+  const handleXiDachDraw = () => {
+    socketRef.current?.emit('xidach:draw', (res) => {
+      if (!res.ok && res.error) showTemporaryActionError(res.error);
+    });
+  };
+
+  const handleXiDachStand = () => {
+    socketRef.current?.emit('xidach:stand', (res) => {
+      if (!res.ok && res.error) showTemporaryActionError(res.error);
+    });
+  };
+
+  const handleXiDachClaimNatural = () => {
+    socketRef.current?.emit('xidach:claimNatural', (res) => {
+      if (!res.ok && res.error) showTemporaryActionError(res.error);
+    });
+  };
+
+  const handleXiDachRevealPlayer = (targetPlayerId: string) => {
+    socketRef.current?.emit('xidach:revealPlayer', { targetPlayerId }, (res) => {
+      if (!res.ok && res.error) showTemporaryActionError(res.error);
+    });
+  };
+
+  const handleXiDachRevealAll = () => {
+    socketRef.current?.emit('xidach:revealAll', (res) => {
+      if (!res.ok && res.error) showTemporaryActionError(res.error);
+    });
+  };
+
+  const handleXiDachSetDealer = (targetPlayerId: string) => {
+    socketRef.current?.emit('xidach:setDealer', { targetPlayerId }, (res) => {
+      if (!res.ok && res.error) showTemporaryActionError(res.error);
+    });
+  };
+
   const handleToggleChatOpen = () => {
     setChatOpen((prev) => {
       const next = !prev;
@@ -424,6 +463,34 @@ export default function App() {
         error={lobbyError}
         onCreateRoom={handleCreateRoom}
         onJoinRoom={handleJoinRoom}
+      />
+    );
+  }
+
+  if (roomState.gameType === 'XI_DACH') {
+    return (
+      <XiDachTable
+        state={roomState}
+        connected={connected}
+        actionError={actionError}
+        chatMessages={chatMessages}
+        chatOpen={chatOpen}
+        unreadChatCount={unreadChatCount}
+        chatError={chatError}
+        chatBubbles={chatBubbles}
+        voice={voice}
+        onToggleReady={handleToggleReady}
+        onStartGame={handleStartGame}
+        onNewGame={handleNewGame}
+        onDraw={handleXiDachDraw}
+        onStand={handleXiDachStand}
+        onClaimNatural={handleXiDachClaimNatural}
+        onRevealPlayer={handleXiDachRevealPlayer}
+        onRevealAll={handleXiDachRevealAll}
+        onSetDealer={handleXiDachSetDealer}
+        onLeaveRoom={handleLeaveRoom}
+        onToggleChatOpen={handleToggleChatOpen}
+        onSendChat={handleSendChat}
       />
     );
   }
