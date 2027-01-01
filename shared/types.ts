@@ -170,6 +170,7 @@ export interface PublicPlayerView {
   ready: boolean;
   connected: boolean;
   isHost: boolean;
+  isSpectating: boolean;
   micOn: boolean;
   finishedRank: number | null;
   rankLabel: string | null;

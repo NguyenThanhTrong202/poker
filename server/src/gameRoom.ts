@@ -48,6 +48,7 @@ export interface ServerPlayer {
   passed: boolean;
   ready: boolean;
   connected: boolean;
+  isSpectating: boolean;
   leftIntentionally: boolean;
   micOn: boolean;
   lastChatAt: number;
@@ -146,12 +147,8 @@ export class GameRoom {
       }
     }
 
-    if (this.phase !== 'WAITING') {
-      return { ok: false, error: 'Ván đấu đang diễn ra, không thể vào phòng lúc này.' };
-    }
-
     if (this.players.length >= MAX_PLAYERS) {
-      return { ok: false, error: 'Phòng đã đủ 4 người chơi.' };
+      return { ok: false, error: 'Phòng đã đủ 4 người' };
     }
 
     this.clearEmptyRoomTimer();
@@ -160,6 +157,7 @@ export class GameRoom {
     const id = crypto.randomUUID();
     const token = existingToken?.trim() || crypto.randomUUID();
     const isFirst = this.players.length === 0;
+    const isSpectating = this.phase !== 'WAITING';
 
     const player: ServerPlayer = {
       id,
@@ -169,8 +167,9 @@ export class GameRoom {
       seatIndex,
       hand: [],
       passed: false,
-      ready: isFirst, // Host is automatically ready
+      ready: isFirst || isSpectating, // Host & mid-game spectators auto-ready for next round
       connected: true,
+      isSpectating,
       leftIntentionally: false,
       micOn: false,
       lastChatAt: 0,
@@ -187,7 +186,9 @@ export class GameRoom {
       player.ready = true;
     }
 
-    this.lastAction = `${player.name} đã vào phòng.`;
+    this.lastAction = isSpectating
+      ? `${player.name} đã vào phòng (Đang xem).`
+      : `${player.name} đã vào phòng.`;
     this.emitState();
     return { ok: true, data: { player, reconnected: false } };
   }
@@ -238,7 +239,7 @@ export class GameRoom {
     }
     player.disconnectTimer = setTimeout(() => {
       player.disconnectTimer = null;
-      if (!player.connected && this.phase !== 'PLAYING') {
+      if (!player.connected && (this.phase !== 'PLAYING' || player.isSpectating)) {
         this.removePlayerImmediate(player.id);
       }
     }, this.disconnectGraceMs);
@@ -253,8 +254,8 @@ export class GameRoom {
       return { ok: false, error: 'Người chơi không ở trong phòng.' };
     }
 
-    if (this.phase === 'PLAYING') {
-      // Keep seat during active game so timer continues smoothly without breaking turn order
+    if (this.phase === 'PLAYING' && !player.isSpectating) {
+      // Keep active player's seat during ongoing game so turn timer stays consistent
       player.connected = false;
       player.leftIntentionally = true;
       player.socketId = null;
@@ -419,6 +420,7 @@ export class GameRoom {
     const dealtHands = dealCards(this.players.length, this.rng);
     for (let i = 0; i < this.players.length; i++) {
       const player = this.players[i]!;
+      player.isSpectating = false;
       player.hand = dealtHands[i]!;
       player.passed = false;
       player.finishedRank = null;
@@ -548,6 +550,9 @@ export class GameRoom {
     }
 
     const player = this.players[actorIndex]!;
+    if (player.isSpectating) {
+      return { ok: false, error: 'Bạn đang xem ván này và sẽ tự động vào chơi ở ván sau.' };
+    }
     if (player.finishedRank !== null) {
       return { ok: false, error: 'Bạn đã hết bài trong ván này.' };
     }
@@ -647,11 +652,12 @@ export class GameRoom {
       player.finishedRank = rank;
       this.finishOrder.push(player.id);
 
-      const remaining = this.players.filter((p) => p.finishedRank === null);
+      const activeRoundPlayers = this.players.filter((p) => !p.isSpectating);
+      const remaining = activeRoundPlayers.filter((p) => p.finishedRank === null);
       if (remaining.length <= 1) {
         if (remaining.length === 1) {
           const loser = remaining[0]!;
-          loser.finishedRank = this.players.length;
+          loser.finishedRank = activeRoundPlayers.length;
           this.finishOrder.push(loser.id);
         }
         this.concludeNormalRound();
@@ -681,6 +687,9 @@ export class GameRoom {
     }
 
     const player = this.players[actorIndex]!;
+    if (player.isSpectating) {
+      return { ok: false, error: 'Bạn đang xem ván này.' };
+    }
     player.passed = true;
     this.chopNotice = null;
     this.specialEvent = null;
@@ -697,10 +706,10 @@ export class GameRoom {
     const n = this.players.length;
     const actor = this.players[actorIndex]!;
 
-    // Find next unfinished, un-passed player clockwise
+    // Find next active (non-spectating, unfinished, un-passed) player clockwise
     for (let offset = 1; offset < n; offset++) {
       const candidate = this.players[(actorIndex + offset) % n]!;
-      if (candidate.finishedRank === null && !candidate.passed) {
+      if (!candidate.isSpectating && candidate.finishedRank === null && !candidate.passed) {
         this.currentTurnPlayerId = candidate.id;
         this.startTurnTimer();
         return;
@@ -720,7 +729,9 @@ export class GameRoom {
 
   private advanceTurnAfterPass(actorIndex: number): void {
     const n = this.players.length;
-    const active = this.players.filter((p) => p.finishedRank === null && !p.passed);
+    const active = this.players.filter(
+      (p) => !p.isSpectating && p.finishedRank === null && !p.passed,
+    );
     const lastIdx = this.lastPlayedBy
       ? this.players.findIndex((p) => p.id === this.lastPlayedBy)
       : -1;
@@ -753,10 +764,10 @@ export class GameRoom {
       return;
     }
 
-    // Continue clockwise to next unfinished, un-passed player
+    // Continue clockwise to next active (non-spectating, unfinished, un-passed) player
     for (let offset = 1; offset < n; offset++) {
       const candidate = this.players[(actorIndex + offset) % n]!;
-      if (candidate.finishedRank === null && !candidate.passed) {
+      if (!candidate.isSpectating && candidate.finishedRank === null && !candidate.passed) {
         this.currentTurnPlayerId = candidate.id;
         this.startTurnTimer();
         return;
@@ -773,7 +784,7 @@ export class GameRoom {
     const n = this.players.length;
     for (let offset = 1; offset <= n; offset++) {
       const candidate = this.players[(fromIndex + offset) % n]!;
-      if (candidate.finishedRank === null) {
+      if (!candidate.isSpectating && candidate.finishedRank === null) {
         return candidate.id;
       }
     }
@@ -795,7 +806,7 @@ export class GameRoom {
     this.mustIncludeCard = null;
     this.previousWinnerId = this.finishOrder[0] ?? null;
 
-    const total = this.players.length;
+    const total = this.finishOrder.length;
     const results: RoundResultEntry[] = this.finishOrder.map((pid, idx) => {
       const p = this.findPlayerById(pid)!;
       const rank = idx + 1;
@@ -864,7 +875,8 @@ export class GameRoom {
 
   getStateForPlayer(playerId: string): RoomStatePayload {
     const viewer = this.findPlayerById(playerId);
-    const total = this.players.length;
+    const activeRoundCount =
+      this.players.filter((p) => !p.isSpectating).length || this.players.length;
 
     const publicPlayers: PublicPlayerView[] = this.players.map((p) => ({
       id: p.id,
@@ -875,10 +887,11 @@ export class GameRoom {
       ready: p.ready,
       connected: p.connected,
       isHost: p.id === this.hostId,
+      isSpectating: p.isSpectating,
       micOn: p.micOn,
       finishedRank: p.finishedRank,
       rankLabel:
-        p.finishedRank !== null ? getRankLabel(p.finishedRank, total) : null,
+        p.finishedRank !== null ? getRankLabel(p.finishedRank, activeRoundCount) : null,
     }));
 
     const lastPlayedByName = this.lastPlayedBy

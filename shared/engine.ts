@@ -633,3 +633,301 @@ export function evaluateHandPenalties(
     labels,
   };
 }
+
+// --- Smart Combo Auto-Select (Tự động chọn bộ bài thông minh) ---
+
+function buildRankBuckets(hand: readonly CardId[]): CardId[][] {
+  const buckets: CardId[][] = Array.from({ length: 13 }, () => []);
+  const seen = new Set<number>();
+  for (const card of sortCards(hand)) {
+    if (isValidCard(card) && !seen.has(card)) {
+      seen.add(card);
+      buckets[getRank(card)]!.push(card);
+    }
+  }
+  return buckets;
+}
+
+function findSmallestWinningPair(
+  buckets: readonly CardId[][],
+  tappedCard: CardId,
+  prevCombo: Combo,
+): CardId[] | null {
+  const rank = getRank(tappedCard);
+  if (rank < prevCombo.highRank) return null;
+  const sameRank = buckets[rank]!;
+  if (sameRank.length < 2) return null;
+
+  for (const other of sameRank) {
+    if (other === tappedCard) continue;
+    const candidate = sortCards([tappedCard, other]);
+    if (canBeat(prevCombo, candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+function findSmallestWinningTriple(
+  buckets: readonly CardId[][],
+  tappedCard: CardId,
+  prevCombo: Combo,
+): CardId[] | null {
+  const rank = getRank(tappedCard);
+  if (rank <= prevCombo.highRank) return null;
+  const others = buckets[rank]!.filter((c) => c !== tappedCard);
+  if (others.length < 2) return null;
+
+  const candidate = sortCards([tappedCard, others[0]!, others[1]!]);
+  return canBeat(prevCombo, candidate) ? candidate : null;
+}
+
+function findSmallestWinningStraight(
+  buckets: readonly CardId[][],
+  tappedCard: CardId,
+  prevCombo: Combo,
+): CardId[] | null {
+  const tappedRank = getRank(tappedCard);
+  if (tappedRank >= RANK_2) return null;
+
+  const length = prevCombo.length;
+  const minStart = Math.max(RANK_3, tappedRank - length + 1);
+  const maxStart = Math.min(tappedRank, RANK_A - length + 1);
+
+  for (let start = minStart; start <= maxStart; start++) {
+    const end = start + length - 1;
+    if (end < prevCombo.highRank) continue;
+
+    let validWindow = true;
+    for (let r = start; r <= end; r++) {
+      if (buckets[r]!.length === 0) {
+        validWindow = false;
+        break;
+      }
+    }
+    if (!validWindow) continue;
+
+    const chosen: CardId[] = [];
+    let failedTopCard = false;
+
+    for (let r = start; r <= end; r++) {
+      if (r === tappedRank) {
+        if (r === end && end === prevCombo.highRank && tappedCard <= prevCombo.highCard) {
+          failedTopCard = true;
+          break;
+        }
+        chosen.push(tappedCard);
+      } else if (r === end && end === prevCombo.highRank) {
+        const beatingTop = buckets[r]!.find((card) => card > prevCombo.highCard);
+        if (beatingTop === undefined) {
+          failedTopCard = true;
+          break;
+        }
+        chosen.push(beatingTop);
+      } else {
+        chosen.push(buckets[r]![0]!);
+      }
+    }
+
+    if (failedTopCard) continue;
+
+    const candidate = sortCards(chosen);
+    if (canBeat(prevCombo, candidate)) {
+      return candidate;
+    }
+  }
+
+  return null;
+}
+
+function findSmallestWinningQuad(
+  buckets: readonly CardId[][],
+  tappedCard: CardId,
+  prevCombo: Combo,
+  options: CanBeatOptions,
+): CardId[] | null {
+  const rank = getRank(tappedCard);
+  const group = buckets[rank]!;
+  if (group.length < 4) return null;
+
+  const candidate = sortCards(group.slice(0, 4));
+  return canBeat(prevCombo, candidate, options) ? candidate : null;
+}
+
+function findSmallestWinningConsecutivePairs(
+  buckets: readonly CardId[][],
+  tappedCard: CardId,
+  pairCount: 3 | 4,
+  prevCombo: Combo,
+  options: CanBeatOptions,
+): CardId[] | null {
+  const tappedRank = getRank(tappedCard);
+  if (tappedRank >= RANK_2) return null;
+
+  const targetType: ComboType = pairCount === 3 ? 'THREE_PAIRS' : 'FOUR_PAIRS';
+  const minStart = Math.max(RANK_3, tappedRank - pairCount + 1);
+  const maxStart = Math.min(tappedRank, RANK_A - pairCount + 1);
+
+  for (let start = minStart; start <= maxStart; start++) {
+    const end = start + pairCount - 1;
+    if (prevCombo.type === targetType && end < prevCombo.highRank) continue;
+
+    let hasAllPairs = true;
+    for (let r = start; r <= end; r++) {
+      if (buckets[r]!.length < 2) {
+        hasAllPairs = false;
+        break;
+      }
+    }
+    if (!hasAllPairs) continue;
+
+    const chosen: CardId[] = [];
+    let failedTopPair = false;
+
+    for (let r = start; r <= end; r++) {
+      const bucket = buckets[r]!;
+      const mustBeatSameTopRank =
+        prevCombo.type === targetType && r === end && end === prevCombo.highRank;
+
+      if (r === tappedRank) {
+        const partner = mustBeatSameTopRank
+          ? bucket.find(
+              (c) => c !== tappedCard && Math.max(tappedCard, c) > prevCombo.highCard,
+            )
+          : bucket.find((c) => c !== tappedCard);
+        if (partner === undefined) {
+          failedTopPair = true;
+          break;
+        }
+        chosen.push(tappedCard, partner);
+      } else if (mustBeatSameTopRank) {
+        const high = bucket.find((c) => c > prevCombo.highCard);
+        const low = high !== undefined ? bucket.find((c) => c !== high) : undefined;
+        if (high === undefined || low === undefined) {
+          failedTopPair = true;
+          break;
+        }
+        chosen.push(low, high);
+      } else {
+        chosen.push(bucket[0]!, bucket[1]!);
+      }
+    }
+
+    if (failedTopPair) continue;
+
+    const candidate = sortCards(chosen);
+    if (canBeat(prevCombo, candidate, options)) {
+      return candidate;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Smart Auto-Select: given a player's hand, the first tapped card, and the opponent's `lastCombo`,
+ * returns the smallest valid combo containing `tappedCard` that legally beats/chops `lastCombo`.
+ * Falls back to `[tappedCard]` if `lastCombo === null` or no winning combo exists.
+ */
+export function suggestSelection(
+  hand: readonly CardId[],
+  tappedCard: CardId,
+  lastCombo: Combo | null,
+  options: CanBeatOptions = {},
+): CardId[] {
+  if (!isValidCard(tappedCard) || !hand.includes(tappedCard)) {
+    return [];
+  }
+  if (lastCombo === null) {
+    return [tappedCard];
+  }
+
+  const buckets = buildRankBuckets(hand);
+  const outOfRound = options.outOfRound ?? false;
+
+  // Out-of-round (chặt không cần vòng): only 4 đôi thông can legally beat lastCombo
+  if (outOfRound) {
+    const fourPairs = findSmallestWinningConsecutivePairs(
+      buckets,
+      tappedCard,
+      4,
+      lastCombo,
+      { outOfRound: true },
+    );
+    return fourPairs ?? [tappedCard];
+  }
+
+  switch (lastCombo.type) {
+    case 'SINGLE': {
+      // Single non-2 card -> normal single play
+      if (lastCombo.highRank < RANK_2) {
+        return [tappedCard];
+      }
+      // Opponent played 1 Heo: if tapped card is a bigger Heo, select just that 1 card
+      if (tappedCard > lastCombo.highCard) {
+        return [tappedCard];
+      }
+      // Otherwise try smallest chopping combo: 3 đôi thông -> Tứ quý -> 4 đôi thông
+      return (
+        findSmallestWinningConsecutivePairs(buckets, tappedCard, 3, lastCombo, options) ??
+        findSmallestWinningQuad(buckets, tappedCard, lastCombo, options) ??
+        findSmallestWinningConsecutivePairs(buckets, tappedCard, 4, lastCombo, options) ?? [
+          tappedCard,
+        ]
+      );
+    }
+
+    case 'PAIR': {
+      // Try winning pair first (covers both normal pairs and bigger Đôi Heo)
+      const winningPair = findSmallestWinningPair(buckets, tappedCard, lastCombo);
+      if (winningPair) {
+        return winningPair;
+      }
+      // Opponent played Đôi Heo -> try Tứ quý -> 4 đôi thông
+      if (lastCombo.highRank === RANK_2) {
+        return (
+          findSmallestWinningQuad(buckets, tappedCard, lastCombo, options) ??
+          findSmallestWinningConsecutivePairs(buckets, tappedCard, 4, lastCombo, options) ?? [
+            tappedCard,
+          ]
+        );
+      }
+      return [tappedCard];
+    }
+
+    case 'TRIPLE': {
+      return findSmallestWinningTriple(buckets, tappedCard, lastCombo) ?? [tappedCard];
+    }
+
+    case 'STRAIGHT': {
+      return findSmallestWinningStraight(buckets, tappedCard, lastCombo) ?? [tappedCard];
+    }
+
+    case 'THREE_PAIRS': {
+      return (
+        findSmallestWinningConsecutivePairs(buckets, tappedCard, 3, lastCombo, options) ??
+        findSmallestWinningQuad(buckets, tappedCard, lastCombo, options) ??
+        findSmallestWinningConsecutivePairs(buckets, tappedCard, 4, lastCombo, options) ?? [
+          tappedCard,
+        ]
+      );
+    }
+
+    case 'FOUR_OF_A_KIND': {
+      return (
+        findSmallestWinningQuad(buckets, tappedCard, lastCombo, options) ??
+        findSmallestWinningConsecutivePairs(buckets, tappedCard, 4, lastCombo, options) ?? [
+          tappedCard,
+        ]
+      );
+    }
+
+    case 'FOUR_PAIRS': {
+      return (
+        findSmallestWinningConsecutivePairs(buckets, tappedCard, 4, lastCombo, options) ?? [
+          tappedCard,
+        ]
+      );
+    }
+  }
+}

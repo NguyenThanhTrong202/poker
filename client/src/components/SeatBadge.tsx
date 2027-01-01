@@ -40,9 +40,11 @@ export function SeatBadge({
       className={`relative rounded-xl sm:rounded-2xl px-2 py-1 sm:px-3.5 sm:py-2.5 backdrop-blur-md transition-all duration-200 flex ${layoutClass} ${
         isCurrentTurn
           ? 'bg-emerald-900/95 border-2 border-amber-400 shadow-[0_0_20px_rgba(251,191,36,0.45)]'
-          : player.passed
-            ? 'bg-black/45 border border-emerald-800/60 opacity-65'
-            : 'bg-black/45 border border-emerald-500/35'
+          : player.isSpectating
+            ? 'bg-black/45 border border-sky-400/45'
+            : player.passed
+              ? 'bg-black/45 border border-emerald-800/60 opacity-65'
+              : 'bg-black/45 border border-emerald-500/35'
       }`}
     >
       {/* 3-second floating chat bubble next to sender's avatar */}
@@ -128,35 +130,43 @@ export function SeatBadge({
         </div>
 
         <div className="mt-0.5 sm:mt-1 flex items-center justify-center gap-1 sm:gap-1.5 flex-wrap">
-          {phase === 'WAITING' && (
-            <span
-              className={`text-[9px] sm:text-[11px] font-semibold px-1.5 sm:px-2 py-0.5 rounded-full ${
-                player.ready
-                  ? 'bg-emerald-500/25 text-emerald-300 border border-emerald-400/40'
-                  : 'bg-slate-700/60 text-slate-300 border border-slate-500/40'
-              }`}
-            >
-              {player.isHost ? 'Chủ phòng' : player.ready ? 'Sẵn sàng' : 'Chưa SS'}
+          {player.isSpectating ? (
+            <span className="text-[9px] sm:text-[11px] font-semibold px-1.5 sm:px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-200 border border-sky-400/45">
+              Đang xem
             </span>
-          )}
+          ) : (
+            <>
+              {phase === 'WAITING' && (
+                <span
+                  className={`text-[9px] sm:text-[11px] font-semibold px-1.5 sm:px-2 py-0.5 rounded-full ${
+                    player.ready
+                      ? 'bg-emerald-500/25 text-emerald-300 border border-emerald-400/40'
+                      : 'bg-slate-700/60 text-slate-300 border border-slate-500/40'
+                  }`}
+                >
+                  {player.isHost ? 'Chủ phòng' : player.ready ? 'Sẵn sàng' : 'Chưa SS'}
+                </span>
+              )}
 
-          {phase !== 'WAITING' && player.finishedRank !== null && (
-            <span className="text-[10px] sm:text-[11px] font-bold px-1.5 sm:px-2 py-0.5 rounded-full bg-amber-400 text-emerald-950">
-              {player.rankLabel}
-            </span>
-          )}
+              {phase !== 'WAITING' && player.finishedRank !== null && (
+                <span className="text-[10px] sm:text-[11px] font-bold px-1.5 sm:px-2 py-0.5 rounded-full bg-amber-400 text-emerald-950">
+                  {player.rankLabel}
+                </span>
+              )}
 
-          {phase === 'PLAYING' && player.finishedRank === null && (
-            <div className="inline-flex items-center gap-1 sm:gap-1.5">
-              <CardBack className="w-3 h-4.5 sm:w-4 sm:h-6 rounded-[3px]" />
-              <span className="text-[11px] sm:text-xs font-bold text-amber-200">{player.cardCount} lá</span>
-            </div>
-          )}
+              {phase === 'PLAYING' && player.finishedRank === null && (
+                <div className="inline-flex items-center gap-1 sm:gap-1.5">
+                  <CardBack className="w-3 h-4.5 sm:w-4 sm:h-6 rounded-[3px]" />
+                  <span className="text-[11px] sm:text-xs font-bold text-amber-200">{player.cardCount} lá</span>
+                </div>
+              )}
 
-          {phase === 'PLAYING' && player.passed && player.finishedRank === null && (
-            <span className="text-[9px] sm:text-[10px] font-semibold px-1 sm:px-1.5 py-0.5 rounded bg-rose-950/90 text-rose-200 border border-rose-500/40">
-              Bỏ lượt
-            </span>
+              {phase === 'PLAYING' && player.passed && player.finishedRank === null && (
+                <span className="text-[9px] sm:text-[10px] font-semibold px-1 sm:px-1.5 py-0.5 rounded bg-rose-950/90 text-rose-200 border border-rose-500/40">
+                  Bỏ lượt
+                </span>
+              )}
+            </>
           )}
 
           {!player.connected && (

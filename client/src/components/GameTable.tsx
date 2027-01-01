@@ -14,6 +14,7 @@ import {
   formatCard,
   sortCards,
   sortCardsByGroups,
+  suggestSelection,
 } from '@tienlen/shared';
 import { sfx } from '../audio/sfx';
 import { type VoiceChatController } from '../voice/useVoiceChat';
@@ -190,8 +191,11 @@ export function GameTable({
 
   const myPlayer = state.players.find((p) => p.id === state.myPlayerId) ?? null;
   const isHost = myPlayer?.isHost ?? false;
+  const isSpectating = myPlayer?.isSpectating ?? false;
   const isMyTurn =
-    state.phase === 'PLAYING' && state.currentTurnPlayerId === state.myPlayerId;
+    state.phase === 'PLAYING' &&
+    !isSpectating &&
+    state.currentTurnPlayerId === state.myPlayerId;
   const currentTurnPlayer =
     state.players.find((p) => p.id === state.currentTurnPlayerId) ?? null;
   const amISpeaking = voice.speakingIds.has(state.myPlayerId);
@@ -235,7 +239,12 @@ export function GameTable({
   const selectedCombo = useMemo(() => classifyCombo(selected), [selected]);
 
   const moveValidation = useMemo(() => {
-    if (state.phase !== 'PLAYING' || !myPlayer || myPlayer.finishedRank !== null) {
+    if (
+      state.phase !== 'PLAYING' ||
+      !myPlayer ||
+      myPlayer.isSpectating ||
+      myPlayer.finishedRank !== null
+    ) {
       return { canPlay: false, isOutOfRoundChop: false, hint: null as string | null };
     }
     if (selected.length === 0) {
@@ -318,10 +327,22 @@ export function GameTable({
     unreadyGuests.length === 0;
 
   const toggleCard = (card: CardId) => {
-    if (state.phase !== 'PLAYING') return;
-    setSelected((prev) =>
-      prev.includes(card) ? prev.filter((id) => id !== card) : [...prev, card],
-    );
+    if (state.phase !== 'PLAYING' || isSpectating) return;
+    setSelected((prev) => {
+      // Manual fine-tuning when cards are already selected, or when opening a new round
+      if (prev.length > 0 || state.lastCombo === null) {
+        return prev.includes(card)
+          ? prev.filter((id) => id !== card)
+          : [...prev, card];
+      }
+
+      // Smart Auto-Select on first tap against opponent's lastCombo
+      const outOfRound = !isMyTurn;
+      if (outOfRound && state.lastPlayedBy === state.myPlayerId) {
+        return [card];
+      }
+      return suggestSelection(state.myHand, card, state.lastCombo, { outOfRound });
+    });
   };
 
   const handlePlay = () => {
@@ -882,15 +903,21 @@ export function GameTable({
                   className={`inline-flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-0.5 sm:py-1 rounded-full text-[11px] sm:text-xs font-semibold border ${
                     isMyTurn
                       ? 'bg-amber-400 text-emerald-950 border-amber-300 shadow-[0_0_16px_rgba(251,191,36,0.5)]'
-                      : 'bg-black/45 text-emerald-100 border-emerald-500/35'
+                      : isSpectating
+                        ? 'bg-sky-950/80 text-sky-100 border-sky-400/50'
+                        : 'bg-black/45 text-emerald-100 border-emerald-500/35'
                   }`}
                 >
                   <span>{myPlayer.name} (Bạn)</span>
                   {myPlayer.isHost && <span className="opacity-80 hidden sm:inline">• Chủ phòng</span>}
-                  {state.phase === 'PLAYING' && myPlayer.passed && myPlayer.finishedRank === null && (
-                    <span className="text-rose-300">• Đã bỏ lượt</span>
-                  )}
-                  {myPlayer.finishedRank !== null && (
+                  {isSpectating && <span className="text-sky-300 font-bold">• Đang xem</span>}
+                  {!isSpectating &&
+                    state.phase === 'PLAYING' &&
+                    myPlayer.passed &&
+                    myPlayer.finishedRank === null && (
+                      <span className="text-rose-300">• Đã bỏ lượt</span>
+                    )}
+                  {!isSpectating && myPlayer.finishedRank !== null && (
                     <span className="font-extrabold">• {myPlayer.rankLabel}</span>
                   )}
                 </div>
@@ -917,10 +944,19 @@ export function GameTable({
           </div>
         </div>
 
-        {/* Bottom Player Hand & Controls */}
+        {/* Bottom Player Hand & Controls (or Spectator Notice) */}
         <section className="shrink-0 w-full max-w-4xl mx-auto pt-1 sm:pt-3 pb-1 flex flex-col items-center gap-1.5 sm:gap-3">
+          {isSpectating && (
+            <div className="w-full max-w-lg px-3 py-2 sm:py-2.5 rounded-xl bg-sky-950/80 border border-sky-400/45 text-center text-xs sm:text-sm font-medium text-sky-100 shadow-lg pr-12 sm:pr-3">
+              👀{' '}
+              {state.phase === 'PLAYING'
+                ? 'Ván đang diễn ra — Bạn đang xem và sẽ tự vào chơi ở ván sau'
+                : 'Ván đã kết thúc — Bạn sẽ tự vào chơi khi chủ phòng bấm Ván mới'}
+            </div>
+          )}
+
           {/* Hand of cards — Mobile (<640px): stacked 2-row fan when >7 cards, 1-row when <=7 cards (never overflows 100vw) */}
-          {displayedHand.length > 0 && (
+          {!isSpectating && displayedHand.length > 0 && (
             <>
               <div className="flex sm:hidden w-full max-w-full flex-col items-center justify-end pt-3.5 pb-0.5 px-1 min-w-0">
                 {mobileHandRows.map((row, rowIdx) => {
@@ -978,8 +1014,8 @@ export function GameTable({
             </>
           )}
 
-          {/* Action Controls */}
-          {state.phase === 'PLAYING' && (
+          {/* Action Controls (hidden while spectating) */}
+          {state.phase === 'PLAYING' && !isSpectating && (
             <div className="w-full flex items-center justify-center gap-1.5 sm:gap-3 flex-wrap pl-1 pr-12 sm:px-0">
               <button
                 type="button"

@@ -42,6 +42,7 @@ import {
   shuffleDeck,
   sortCards,
   sortCardsByGroups,
+  suggestSelection,
 } from './engine';
 
 // Shorthand helper for readable test cards: c(RANK_3, SUIT_SPADES) => 0
@@ -952,6 +953,205 @@ describe('evaluateHandPenalties & getRankLabel (Thối 2 / hàng / cóng)', () =
     expect(result.fourPairs).toHaveLength(1);
     expect(result.threePairs).toHaveLength(0);
     expect(result.cong).toBe(false);
+  });
+});
+
+describe('suggestSelection (Smart Auto-Select)', () => {
+  it('returns single tapped card when opening a new round (lastCombo === null)', () => {
+    const hand = [c(RANK_7, SUIT_SPADES), c(RANK_7, SUIT_CLUBS), c(RANK_7, SUIT_HEARTS)];
+    expect(suggestSelection(hand, c(RANK_7, SUIT_SPADES), null)).toEqual([c(RANK_7, SUIT_SPADES)]);
+    expect(suggestSelection(hand, c(RANK_3, SUIT_SPADES), null)).toEqual([]);
+  });
+
+  it('auto-selects PAIR preferring lowest-suit partner that still beats lastCombo', () => {
+    const prevPair5 = classifyCombo(pair(RANK_5, SUIT_SPADES, SUIT_CLUBS))!;
+    const hand = [
+      c(RANK_4, SUIT_SPADES),
+      c(RANK_4, SUIT_HEARTS),
+      c(RANK_7, SUIT_SPADES),
+      c(RANK_7, SUIT_DIAMONDS),
+      c(RANK_7, SUIT_HEARTS),
+    ];
+
+    // Tapping 7♠ pairs with 7♦ (saving stronger 7♥)
+    expect(suggestSelection(hand, c(RANK_7, SUIT_SPADES), prevPair5)).toEqual([
+      c(RANK_7, SUIT_SPADES),
+      c(RANK_7, SUIT_DIAMONDS),
+    ]);
+
+    // Same rank tiebreak: against {7♣, 7♦} must pair 7♠ with 7♥ (not lower suit)
+    const prevPair7Diamond = classifyCombo(pair(RANK_7, SUIT_CLUBS, SUIT_DIAMONDS))!;
+    const handTiebreak = [c(RANK_7, SUIT_SPADES), c(RANK_7, SUIT_HEARTS)];
+    expect(suggestSelection(handTiebreak, c(RANK_7, SUIT_SPADES), prevPair7Diamond)).toEqual([
+      c(RANK_7, SUIT_SPADES),
+      c(RANK_7, SUIT_HEARTS),
+    ]);
+
+    // Lower rank pair cannot beat -> falls back to tapped card only
+    expect(suggestSelection(hand, c(RANK_4, SUIT_SPADES), prevPair5)).toEqual([
+      c(RANK_4, SUIT_SPADES),
+    ]);
+  });
+
+  it('auto-selects Tứ quý or 4 đôi thông when tapping a card against Đôi Heo', () => {
+    const pairTwos = classifyCombo(pair(RANK_2, SUIT_DIAMONDS, SUIT_HEARTS))!;
+
+    // Tứ quý chops Đôi Heo
+    const handWithQuad = [...quad(RANK_6), c(RANK_9, SUIT_SPADES)];
+    expect(suggestSelection(handWithQuad, c(RANK_6, SUIT_DIAMONDS), pairTwos)).toEqual(
+      quad(RANK_6),
+    );
+
+    // 4 đôi thông chops Đôi Heo
+    const fourPairsCards = [
+      ...pair(RANK_3),
+      ...pair(RANK_4),
+      ...pair(RANK_5),
+      ...pair(RANK_6),
+    ];
+    expect(suggestSelection(fourPairsCards, c(RANK_5, SUIT_CLUBS), pairTwos)).toEqual(
+      fourPairsCards,
+    );
+
+    // 3 đôi thông CANNOT chop Đôi Heo -> falls back to single tapped card
+    const threePairsCards = [...pair(RANK_3), ...pair(RANK_4), ...pair(RANK_5)];
+    expect(suggestSelection(threePairsCards, c(RANK_4, SUIT_SPADES), pairTwos)).toEqual([
+      c(RANK_4, SUIT_SPADES),
+    ]);
+  });
+
+  it('auto-selects TRIPLE larger than lastCombo while preserving highest 4th suit if quad held', () => {
+    const prevTriple5 = classifyCombo([
+      c(RANK_5, SUIT_SPADES),
+      c(RANK_5, SUIT_CLUBS),
+      c(RANK_5, SUIT_DIAMONDS),
+    ])!;
+    const hand = [...quad(RANK_8), c(RANK_3, SUIT_SPADES)];
+    expect(suggestSelection(hand, c(RANK_8, SUIT_SPADES), prevTriple5)).toEqual([
+      c(RANK_8, SUIT_SPADES),
+      c(RANK_8, SUIT_CLUBS),
+      c(RANK_8, SUIT_DIAMONDS),
+    ]);
+  });
+
+  it('auto-selects smallest winning STRAIGHT of exact length N with lowest suits (and winning top suit on tie)', () => {
+    const prevS345Diamond = classifyCombo([
+      c(RANK_3, SUIT_SPADES),
+      c(RANK_4, SUIT_SPADES),
+      c(RANK_5, SUIT_DIAMONDS),
+    ])!;
+
+    // Same top rank (5): must pick 5♥ (> 5♦) while keeping lowest suit 4♣ (saving 4♥)
+    const handTie = [
+      c(RANK_3, SUIT_CLUBS),
+      c(RANK_4, SUIT_CLUBS),
+      c(RANK_4, SUIT_HEARTS),
+      c(RANK_5, SUIT_SPADES),
+      c(RANK_5, SUIT_HEARTS),
+      c(RANK_6, SUIT_SPADES),
+    ];
+    expect(suggestSelection(handTie, c(RANK_3, SUIT_CLUBS), prevS345Diamond)).toEqual([
+      c(RANK_3, SUIT_CLUBS),
+      c(RANK_4, SUIT_CLUBS),
+      c(RANK_5, SUIT_HEARTS),
+    ]);
+
+    // When 3-4-5 cannot beat top suit (only 5♠), tapping 4♣ automatically shifts to 4-5-6
+    const handShift = [
+      c(RANK_3, SUIT_CLUBS),
+      c(RANK_4, SUIT_CLUBS),
+      c(RANK_5, SUIT_SPADES),
+      c(RANK_6, SUIT_SPADES),
+      c(RANK_7, SUIT_SPADES),
+    ];
+    expect(suggestSelection(handShift, c(RANK_4, SUIT_CLUBS), prevS345Diamond)).toEqual([
+      c(RANK_4, SUIT_CLUBS),
+      c(RANK_5, SUIT_SPADES),
+      c(RANK_6, SUIT_SPADES),
+    ]);
+
+    // Never includes 2 in a straight -> falls back to tapped card
+    const handWithTwo = [c(RANK_K, SUIT_SPADES), c(RANK_A, SUIT_CLUBS), c(RANK_2, SUIT_HEARTS)];
+    expect(suggestSelection(handWithTwo, c(RANK_K, SUIT_SPADES), prevS345Diamond)).toEqual([
+      c(RANK_K, SUIT_SPADES),
+    ]);
+  });
+
+  it('handles single Heo: selects bigger Heo as single, or smallest chop combo (3ĐT -> Tứ quý -> 4ĐT)', () => {
+    const single2Spade = classifyCombo([c(RANK_2, SUIT_SPADES)])!;
+
+    // Bigger Heo -> single card
+    const handBiggerTwo = [c(RANK_2, SUIT_HEARTS), ...quad(RANK_5)];
+    expect(suggestSelection(handBiggerTwo, c(RANK_2, SUIT_HEARTS), single2Spade)).toEqual([
+      c(RANK_2, SUIT_HEARTS),
+    ]);
+
+    // Tapping a card inside 3 đôi thông -> selects 3 đôi thông (even if 4 đôi thông exists, picks smallest chop in-round)
+    const handFourPairs = [
+      ...pair(RANK_3),
+      ...pair(RANK_4),
+      ...pair(RANK_5),
+      ...pair(RANK_6),
+    ];
+    expect(suggestSelection(handFourPairs, c(RANK_3, SUIT_SPADES), single2Spade)).toEqual([
+      ...pair(RANK_3),
+      ...pair(RANK_4),
+      ...pair(RANK_5),
+    ]);
+
+    // Out-of-round against 1 Heo -> skips 3 đôi thông and selects full 4 đôi thông!
+    expect(
+      suggestSelection(handFourPairs, c(RANK_3, SUIT_SPADES), single2Spade, { outOfRound: true }),
+    ).toEqual(handFourPairs);
+
+    // Tapping a card inside Tứ quý against 1 Heo -> selects Tứ quý
+    expect(suggestSelection(handBiggerTwo, c(RANK_5, SUIT_CLUBS), single2Spade)).toEqual(
+      quad(RANK_5),
+    );
+  });
+
+  it('handles chặt đè suggestions against 3 đôi thông, Tứ quý, and 4 đôi thông', () => {
+    const threePairs345 = classifyCombo([...pair(RANK_3), ...pair(RANK_4), ...pair(RANK_5)])!;
+    const quad6 = classifyCombo(quad(RANK_6))!;
+    const fourPairs3456 = classifyCombo([
+      ...pair(RANK_3),
+      ...pair(RANK_4),
+      ...pair(RANK_5),
+      ...pair(RANK_6),
+    ])!;
+
+    // Higher 3 đôi thông over 3 đôi thông
+    const hand3Pairs678 = [...pair(RANK_6), ...pair(RANK_7), ...pair(RANK_8)];
+    expect(suggestSelection(hand3Pairs678, c(RANK_7, SUIT_SPADES), threePairs345)).toEqual(
+      hand3Pairs678,
+    );
+
+    // Tứ quý chops 3 đôi thông
+    expect(suggestSelection(quad(RANK_3), c(RANK_3, SUIT_HEARTS), threePairs345)).toEqual(
+      quad(RANK_3),
+    );
+
+    // Bigger Tứ quý chops Tứ quý
+    expect(suggestSelection(quad(RANK_9), c(RANK_9, SUIT_DIAMONDS), quad6)).toEqual(quad(RANK_9));
+
+    // 4 đôi thông chops Tứ quý (and works out-of-round)
+    const hand4Pairs78910 = [
+      ...pair(RANK_7),
+      ...pair(RANK_8),
+      ...pair(RANK_9),
+      ...pair(RANK_10),
+    ];
+    expect(suggestSelection(hand4Pairs78910, c(RANK_8, SUIT_CLUBS), quad6)).toEqual(
+      hand4Pairs78910,
+    );
+    expect(
+      suggestSelection(hand4Pairs78910, c(RANK_8, SUIT_CLUBS), quad6, { outOfRound: true }),
+    ).toEqual(hand4Pairs78910);
+
+    // Bigger 4 đôi thông chops smaller 4 đôi thông
+    expect(suggestSelection(hand4Pairs78910, c(RANK_9, SUIT_SPADES), fourPairs3456)).toEqual(
+      hand4Pairs78910,
+    );
   });
 });
 

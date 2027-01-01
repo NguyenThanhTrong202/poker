@@ -465,4 +465,89 @@ describe('Server RoomManager & GameRoom', () => {
     expect(room.findPlayerById(p2.playerId)!.seatIndex).toBe(seatBefore);
     room.destroy();
   });
+
+  it('allows players 3 and 4 to join as spectators mid-game (strict masking, skip turn), blocks player 5, and deals all 4 on newGame', () => {
+    const chatLog: string[] = [];
+    const manager = new RoomManager({
+      onRoomStateChange: () => {},
+      onChatMessage: (_room, msg) => chatLog.push(`${msg.senderName}:${msg.text}`),
+      rng: createSeededRng(888),
+    });
+
+    // Start 2-player game
+    const p1 = manager.createRoom('An', 'sock-1').data!;
+    const p2 = manager.joinRoom(p1.roomCode, 'Bình', 'sock-2').data!;
+    const room = manager.getRoom(p1.roomCode)!;
+    room.toggleReady(p2.playerId);
+    expect(room.startGame(p1.playerId).ok).toBe(true);
+    expect(room.phase).toBe('PLAYING');
+
+    // Player 3 & 4 join while PLAYING -> accepted as spectators
+    const p3Res = manager.joinRoom(p1.roomCode, 'Chi', 'sock-3');
+    const p4Res = manager.joinRoom(p1.roomCode, 'Dũng', 'sock-4');
+    expect(p3Res.ok).toBe(true);
+    expect(p4Res.ok).toBe(true);
+
+    const p3 = p3Res.data!;
+    const p4 = p4Res.data!;
+
+    // Player 5 rejected ("Phòng đã đủ 4 người")
+    const p5Res = manager.joinRoom(p1.roomCode, 'Em', 'sock-5');
+    expect(p5Res.ok).toBe(false);
+    expect(p5Res.error).toContain('Phòng đã đủ 4 người');
+
+    // Strict State Masking for spectators: hand is [], opponents only show cardCount
+    const specState = room.getStateForPlayer(p3.playerId);
+    expect(specState.myHand).toEqual([]);
+    expect(specState.players.find((p) => p.id === p3.playerId)?.isSpectating).toBe(true);
+    expect(specState.players.find((p) => p.id === p4.playerId)?.isSpectating).toBe(true);
+    expect(specState.players.find((p) => p.id === p1.playerId)?.cardCount).toBe(13);
+    expect(specState.players.find((p) => p.id === p2.playerId)?.cardCount).toBe(13);
+    for (const view of specState.players) {
+      expect('hand' in view).toBe(false);
+    }
+
+    // Spectators can chat & signal WebRTC, but cannot play or pass
+    expect(room.sendChatMessage(p3.playerId, 'Chặt luôn!').ok).toBe(true);
+    expect(chatLog).toContain('Chi:Chặt luôn!');
+    expect(manager.resolveSignalTarget('sock-3', p1.playerId)).toEqual({
+      fromPlayerId: p3.playerId,
+      targetSocketId: 'sock-1',
+    });
+    expect(room.playCards(p3.playerId, [0]).ok).toBe(false);
+    expect(room.passTurn(p3.playerId).ok).toBe(false);
+
+    // Finish the 2-player round cleanly — turns must skip spectators and rank only An & Bình
+    const pl1 = room.findPlayerById(p1.playerId)!;
+    const pl2 = room.findPlayerById(p2.playerId)!;
+    pl1.hand = [c(RANK_3, SUIT_SPADES), c(RANK_5, SUIT_SPADES)];
+    pl2.hand = [c(RANK_4, SUIT_SPADES), c(RANK_6, SUIT_SPADES)];
+    room.currentTurnPlayerId = pl1.id;
+    room.mustIncludeCard = c(RANK_3, SUIT_SPADES);
+    room.lastCombo = null;
+    room.lastPlayedBy = null;
+
+    expect(room.playCards(pl1.id, [c(RANK_3, SUIT_SPADES)]).ok).toBe(true);
+    expect(room.currentTurnPlayerId).toBe(pl2.id); // skipped Chi & Dũng
+    expect(room.passTurn(pl2.id).ok).toBe(true);
+    expect(room.currentTurnPlayerId).toBe(pl1.id); // trick returned to An, skipped Chi & Dũng
+
+    // An plays last card -> round ends with only 2 ranked players (Nhất & Bét)
+    expect(room.playCards(pl1.id, [c(RANK_5, SUIT_SPADES)]).ok).toBe(true);
+    expect(room.phase).toBe('FINISHED');
+    expect(room.roundResults).toHaveLength(2);
+    expect(room.roundResults!.map((r) => `${r.playerName}:${r.rankLabel}`)).toEqual([
+      'An:Nhất',
+      'Bình:Bét',
+    ]);
+
+    // New game deals 13 cards to ALL 4 players and clears isSpectating
+    expect(room.newGame(p1.playerId).ok).toBe(true);
+    expect(room.roundNumber).toBe(2);
+    for (const pl of room.players) {
+      expect(pl.isSpectating).toBe(false);
+      expect(pl.hand).toHaveLength(13);
+    }
+    room.destroy();
+  });
 });
